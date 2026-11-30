@@ -12,10 +12,10 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.34</string>
 <key>CFBundleVersion</key><string>45</string>
-<key>SUFeedURL</key><string>https://github.com/JFireworm/packpier/releases/latest/download/appcast.xml</string>
-<key>SUPublicEDKey</key><string>3ol+kC6YLEyy831CXHzbjFcvlWd2EUChGrx6tbNpinI=</string>
+<key>SUFeedURL</key><string>https://github.com/JFireworm/packpier/releases/download/app-updates-v2/appcast.xml</string>
+<key>SUPublicEDKey</key><string>h/0q+XxD6/5swOcN2Yx2427zqVUifuLFKYCJxx64+hI=</string>
 <key>PackpierPluginFeedURL</key><string>https://github.com/JFireworm/packpier/releases/download/plugin-feed/plugins.json</string>
-<key>PackpierPluginPublicKey</key><string>3ol+kC6YLEyy831CXHzbjFcvlWd2EUChGrx6tbNpinI=</string>
+<key>PackpierPluginPublicKey</key><string>h/0q+XxD6/5swOcN2Yx2427zqVUifuLFKYCJxx64+hI=</string>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>SURequireSignedFeed</key><true/>
 <key>SUEnableAutomaticChecks</key><true/>

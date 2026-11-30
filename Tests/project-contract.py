@@ -28,8 +28,11 @@ assert "tweaks" not in skill.lower() and repo in skill
 assert all(url.rstrip(").") == repo or url.startswith(repo + "/")
            for url in re.findall(r"https://github.com/[^\s)]+", skill))
 info = plistlib.loads((root / "Info.plist").read_bytes())
-assert info["SUFeedURL"] == repo + "/releases/latest/download/appcast.xml"
+assert info["SUFeedURL"] == repo + "/releases/download/app-updates-v2/appcast.xml"
+assert info["PackpierPluginFeedURL"] == repo + "/releases/download/plugin-feed/plugins.json"
 assert len(base64.b64decode(info["SUPublicEDKey"], validate=True)) == 32
+assert info["PackpierPluginPublicKey"] == info["SUPublicEDKey"]
+assert info["SURequireSignedFeed"] and info["SUVerifyUpdateBeforeExtraction"]
 # UI commands gated on individual package capabilities are never advertised by this runtime.
 loader = (root / "Loader/main.swift").read_text()
 cases = set(re.findall(r'"(\w+)"', "\n".join(re.findall(r'^    case (.*?):', loader, re.M))))

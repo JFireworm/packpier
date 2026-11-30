@@ -38,6 +38,8 @@ Packpier 需要 macOS 14 或更高版本。打开「关于本机」确认芯片�
 
 首次启动时，Packpier 会把自己注册为登录项。如果 macOS 要求批准，可在「设置与更新 → 打开登录项设置」完成。Apple Silicon 默认开启自动更新，可在同一页关闭。Intel 用户从 Releases 手动下载新版 x86_64 DMG 更新。
 
+**从 0.1.33 或更早版本升级**时，请手动下载一次 DMG，替换「应用程序」中的 Packpier，以信任新的更新签名密钥。插件设置会保留。Apple Silicon 用户随后可继续自动更新。
+
 ## 连接 Codex
 
 Packpier 通过 Codex 自己的本机 DevTools 端点（`127.0.0.1:9335`）挂载插件，不修改 Codex 应用包，也不写它的配置。
@@ -88,7 +90,7 @@ Intel App 输出到 `build/x86_64/Packpier.app`，安装包为 `build/Packpier-<
 
 ## 发布与更新
 
-Packpier 使用 Sparkle 2。维护者在构建后运行 `python3 Scripts/release.py`，它会生成更新 ZIP、用 macOS 钥匙串里的发布密钥签名 `appcast.xml`，并准备对应 GitHub Release 的资源。可用 `PACKPIER_SIGNING_ACCOUNT` 指定其他钥匙串条目。Apple Developer ID 签名、公证和最终发布是另外的步骤。
+构建后运行 `python3 Scripts/release.py`。Sparkle 使用当前 macOS「登录」钥匙串中的 `JMWFireworm.packpier` 签名。先将更新 ZIP 上传到对应版本的 Release，再将 `build/app-updates-v2/appcast.xml` 上传到独立的 `app-updates-v2` Release。每个标为 Latest 的版本都要附上未经修改的 v0.1.33 签名清单，文件名保持 `appcast.xml`，供旧版继续检查原更新源。[v0.1.33 原签名清单](https://github.com/JFireworm/packpier/releases/download/v0.1.33/appcast.xml)
 
 三个内置插件都可从详情页导出 ZIP，停用或 Codex 未连接时也可导出。兼容的单插件更新只下载对应 ZIP，保留本机设置。「设置与更新」中有独立的软件和内置插件自动更新开关。[插件更新格式与发布说明](docs/plugin-updates.md)
 

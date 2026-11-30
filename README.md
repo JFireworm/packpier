@@ -38,6 +38,8 @@ The current build is ad-hoc signed and **not notarized by Apple**. If macOS bloc
 
 On first launch Packpier registers itself as a login item. If macOS asks for approval, open **Settings & Updates → Open Login Items Settings**. Automatic updates are on by default on Apple Silicon and can be changed on the same screen. Intel users update by downloading the new x86_64 DMG from Releases.
 
+**Upgrading from 0.1.33 or earlier:** download the DMG and replace Packpier in Applications once to trust the new update signing key. Your plugin settings stay in place. On Apple Silicon, subsequent releases use automatic updates again.
+
 ## Connect to Codex
 
 Packpier mounts plugins through Codex's own loopback DevTools endpoint (`127.0.0.1:9335`). It never edits the Codex app bundle or its configuration.
@@ -88,7 +90,7 @@ The **Windows x64 preview** opens the shared read-only plugin marketplace and sh
 
 ## Release and updates
 
-Packpier uses Sparkle 2. Maintainers run `python3 Scripts/release.py` after building; it creates the update ZIP, signs `appcast.xml` with the release key in the macOS Keychain and prepares the assets for the matching GitHub Release. Set `PACKPIER_SIGNING_ACCOUNT` to select another keychain entry. Apple Developer ID signing, notarization and publishing the release itself are separate steps.
+After building, run `python3 Scripts/release.py`. Sparkle signs with `JMWFireworm.packpier` in the current macOS login keychain. Upload the ZIP to its versioned release, then upload `build/app-updates-v2/appcast.xml` to the separate `app-updates-v2` release. Keep an unchanged copy of the signed v0.1.33 appcast as `appcast.xml` on every release marked Latest so older installations can still check their original feed. [Original signed appcast](https://github.com/JFireworm/packpier/releases/download/v0.1.33/appcast.xml)
 
 All three built-in plugins can be exported from their detail page, including while disabled or disconnected from Codex. Compatible plugin updates download a single plugin ZIP and preserve local settings. Settings & Updates has separate switches for Packpier and built-in plugin auto-updates. [Plugin update format and publishing](docs/plugin-updates.md)
 

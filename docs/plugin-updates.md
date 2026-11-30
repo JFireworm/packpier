@@ -22,7 +22,7 @@ P-Sign、Prism 和自定义背景都可在插件详情顶部导出当前安装�
   "plugins": [{
     "id": "prism",
     "version": "0.1.16",
-    "minHostVersion": "0.1.33",
+    "minHostVersion": "0.1.34",
     "rendererAPI": 1,
     "url": "https://github.com/JFireworm/packpier/releases/download/plugin-feed/prism-0.1.16.zip",
     "sha256": "<64 characters, lowercase hex>",
@@ -31,7 +31,7 @@ P-Sign、Prism 和自定义背景都可在插件详情顶部导出当前安装�
 }
 ```
 
-3. 签名内容是 UTF-8 前缀 `Packpier built-in plugin feed v1\n`（末尾为实际 LF），紧接清单的原始字节。用与 `PackpierPluginPublicKey` 对应的 Ed25519 私钥签名，例如使用 Sparkle 的 `sign_update --account <account> -p <prefixed-payload>`。发布文件 `plugins.json` 保存两个 Base64 字段，`manifest` 是原始清单，`signature` 是签名。先准备 ZIP，再替换清单。Sparkle 的 Release 和 appcast 无需随插件更新。
+3. 签名内容是 UTF-8 前缀 `Packpier built-in plugin feed v1\n`（末尾为实际 LF），紧接清单的原始字节。运行 `python3 Scripts/release.py --sign-plugin-payload <prefixed-payload>`。脚本使用当前「登录」钥匙串中的 `JMWFireworm.packpier` 签名，经 `PackpierPluginPublicKey` 验证后输出 Base64 签名。发布文件 `plugins.json` 保存两个 Base64 字段，`manifest` 是原始清单，`signature` 是签名。先上传插件 ZIP，再替换 `plugin-feed` Release 中的清单。这个 Release 始终保留为非 Latest。
 
 ## 本地试用
 
