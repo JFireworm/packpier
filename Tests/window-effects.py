@@ -54,8 +54,8 @@ with TemporaryDirectory(prefix="packpier-effects-") as folder:
     output = subprocess.run([chrome, "--headless", "--disable-background-networking",
                              "--disable-extensions", "--no-first-run", "--disable-sync",
                              "--user-data-dir=" + str(Path(folder) / "profile"),
-                             "--virtual-time-budget=3000", "--dump-dom", page.as_uri()],
+                             "--virtual-time-budget=7500", "--dump-dom", page.as_uri()],
                             capture_output=True, text=True, check=True, timeout=30)
     if "<body>PACKPIER_EFFECTS_PASS</body>" not in output.stdout:
         raise SystemExit(output.stdout[-1500:] or output.stderr[-1500:])
-    print("PASS window effects, including zoomed Prism placement, transcript clipping, frost cutout and history menu")
+    print("PASS window effects, including zoomed Prism placement, native scroll boundaries, frost cutout and history menu")

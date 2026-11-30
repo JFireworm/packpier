@@ -63,15 +63,15 @@ actor PrismService {
         return value
     }
 
-    func snapshot() throws -> JSONObject {
-        try sidebar(account: nil, operation: nil)
+    func snapshot(visible: [String] = []) throws -> JSONObject {
+        try sidebar(account: nil, operation: nil, visible: Array(visible.prefix(256)))
     }
 
-    func update(account: String, operation: JSONObject) throws -> JSONObject {
-        try sidebar(account: account, operation: operation)
+    func update(account: String, operation: JSONObject, visible: [String] = []) throws -> JSONObject {
+        try sidebar(account: account, operation: operation, visible: Array(visible.prefix(256)))
     }
 
-    private func sidebar(account: String?, operation: JSONObject?) throws -> JSONObject {
+    private func sidebar(account: String?, operation: JSONObject?, visible: [String]) throws -> JSONObject {
         let catalog = try PrismCatalog(root: root)
         if let account, account != catalog.account { throw WireError.message("Codex 账户已切换，请重新选择") }
         var prefs = try preferences(catalog)
@@ -80,7 +80,7 @@ actor PrismService {
         var inherited = Set(modes.keys.filter { modes[$0] == "project" && colors[$0] == nil })
         let editKey = operation?["type"] as? String == "color" ? operation?["key"] as? String : nil
         if let editKey, operation?["source"] as? String == "project" { inherited.insert(editKey) }
-        var (state, editable) = try catalog.sidebar(inherited: inherited, editing: editKey)
+        var (state, editable) = catalog.sidebar(inherited: inherited, editing: editKey, visible: visible)
         if let operation {
             try Self.apply(operation, to: &prefs, editable: editable)
             try writeJSONObject(prefs, to: preferencesURL(catalog))
@@ -116,7 +116,7 @@ actor PrismService {
         guard editable.contains(key) else {
             throw WireError.message(isProject ? "条目已移出排行榜，请刷新" : "会话不在当前排行榜")
         }
-        if key.hasPrefix(PrismCatalog.threadPrefix + PrismCatalog.clientThreadPrefix) {
+        if PrismThread.fromKey(key, cloudHost: nil, bindings: [:])?.id.hasPrefix(PrismThread.clientPrefix) == true {
             throw WireError.message("会话尚未同步完成")
         }
         let source = op["source"] as? String

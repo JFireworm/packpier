@@ -78,7 +78,7 @@ var strings = {
   "\u5F53\u524D Codex \u7F6E\u9876\u6570\u636E\u683C\u5F0F\u4E0D\u53D7\u652F\u6301": ["Unsupported Codex pin format", "\u4E0D\u652F\u63F4\u76EE\u524D\u7684 Codex \u7F6E\u9802\u8CC7\u6599\u683C\u5F0F", "Codex \u306E\u30D4\u30F3\u7559\u3081\u5F62\u5F0F\u306B\u5BFE\u5FDC\u3057\u3066\u3044\u307E\u305B\u3093", "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 Codex \uACE0\uC815 \uB370\uC774\uD130 \uD615\uC2DD\uC785\uB2C8\uB2E4"],
   "\u4E0D\u652F\u6301\u7684\u504F\u597D\u7248\u672C": ["Unsupported preferences version", "\u4E0D\u652F\u63F4\u7684\u504F\u597D\u8A2D\u5B9A\u7248\u672C", "\u8A2D\u5B9A\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u306B\u5BFE\u5FDC\u3057\u3066\u3044\u307E\u305B\u3093", "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uC124\uC815 \uBC84\uC804\uC785\uB2C8\uB2E4"],
   "\u65E0\u6548\u8D26\u6237\u6807\u8BC6": ["Invalid account ID", "\u7121\u6548\u7684\u5E33\u865F\u8B58\u5225\u78BC", "\u7121\u52B9\u306A\u30A2\u30AB\u30A6\u30F3\u30C8 ID \u3067\u3059", "\uC798\uBABB\uB41C \uACC4\uC815 ID\uC785\uB2C8\uB2E4"],
-  "Prism \u9700\u8981\u542F\u7528\u5305\u5185 Node \u540E\u7AEF\u4EE5\u8BFB\u53D6\u9879\u76EE\u5F52\u5C5E\u548C\u4FDD\u5B58\u914D\u8272": ["Enable the Prism Node backend to read project membership and save colors.", "\u8ACB\u555F\u7528 Prism \u7684 Node \u5F8C\u7AEF\u4EE5\u8B80\u53D6\u5C08\u6848\u6B78\u5C6C\u4E26\u5132\u5B58\u914D\u8272", "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u60C5\u5831\u306E\u53D6\u5F97\u3068\u914D\u8272\u306E\u4FDD\u5B58\u306B\u306F Prism \u306E Node \u30D0\u30C3\u30AF\u30A8\u30F3\u30C9\u304C\u5FC5\u8981\u3067\u3059", "\uD504\uB85C\uC81D\uD2B8 \uC815\uBCF4 \uD655\uC778\uACFC \uC0C9\uC0C1 \uC800\uC7A5\uC744 \uC704\uD574 Prism Node \uBC31\uC5D4\uB4DC\uB97C \uD65C\uC131\uD654\uD558\uC138\uC694"]
+  "Prism service is unavailable": ["Enable the Prism Node backend to read project membership and save colors.", "\u8ACB\u555F\u7528 Prism \u7684 Node \u5F8C\u7AEF\u4EE5\u8B80\u53D6\u5C08\u6848\u6B78\u5C6C\u4E26\u5132\u5B58\u914D\u8272", "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u60C5\u5831\u306E\u53D6\u5F97\u3068\u914D\u8272\u306E\u4FDD\u5B58\u306B\u306F Prism \u306E Node \u30D0\u30C3\u30AF\u30A8\u30F3\u30C9\u304C\u5FC5\u8981\u3067\u3059", "\uD504\uB85C\uC81D\uD2B8 \uC815\uBCF4 \uD655\uC778\uACFC \uC0C9\uC0C1 \uC800\uC7A5\uC744 \uC704\uD574 Prism Node \uBC31\uC5D4\uB4DC\uB97C \uD65C\uC131\uD654\uD558\uC138\uC694"]
 };
 var columns = ["en", "zh-TW", "ja", "ko"];
 var language = resolveLanguage("auto", globalThis.navigator?.languages ?? []);
@@ -139,8 +139,13 @@ var PALETTE = [
   "#F2B68B",
   "#A9C1E1"
 ];
-var threadKey = (t2) => `${t2.kind || "codex"}:thread:${t2.hostId || "local"}:${t2.id}`;
-var clientThreadKeyPrefix = "codex:thread:local:client-new-thread:";
+const cloudRowAttribute = "data-sidebar-archive-chatgpt-id";
+const threadRow = "[data-app-action-sidebar-thread-row][data-app-action-sidebar-thread-id],[" + cloudRowAttribute + "]";
+const projectList = "[data-app-action-sidebar-project-list-id]";
+var threadKey = (thread) => thread.kind === "chatgpt"
+  ? `chatgpt:conversation:${thread.id}`
+  : `codex:thread:${encodeURIComponent(thread.hostId || "local")}:${thread.id}`;
+const isPendingThreadKey = key => /^codex:thread:[^:]+:client-new-thread:/.test(key);
 var projectKey = (id) => `project:${id}`;
 function threadColorSource(key, prefs, fallback = "default") {
   return prefs.colors[key] ? "custom" : prefs.threadColorModes?.[key] ?? fallback;
@@ -211,12 +216,10 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
     throw new Error("Prism \u914D\u8272\u65E0\u6548");
   }
   const sectionAttribute = "data-app-action-sidebar-section-heading";
-  const rowAttribute = "data-app-action-sidebar-thread-row";
   const threadAttribute = "data-app-action-sidebar-thread-id";
   const projectAttribute = "data-app-action-sidebar-project-id";
   const pinnedSection = '[data-app-action-sidebar-section][data-app-action-sidebar-section-heading="Pinned"]';
   const sidebarSection = "[data-app-action-sidebar-section]";
-  const threadRow = `[${rowAttribute}][${threadAttribute}]`;
   const selectedRows = /* @__PURE__ */ new Set();
   const selectedProjects = /* @__PURE__ */ new Set();
   const chatRows = /* @__PURE__ */ new Set();
@@ -267,7 +270,7 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
       const thread = readThread(row, bindings);
       if (!thread.id) continue;
       const key = threadKey(thread);
-      if (seen.has(key)) return [];
+      if (seen.has(key)) continue;
       seen.add(key);
       unique.push(row);
     }
@@ -284,9 +287,13 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
   function paint2() {
     const { pins, sections } = getSections();
     const bindings = getClientBindings?.();
-    const pinRows = uniqueThreadRows(ownRows(pins, `${threadRow}[data-app-action-sidebar-thread-pinned="true"]`), bindings);
+    const expanded = sections.filter(section => section.getAttribute("data-app-action-sidebar-section-collapsed") !== "true");
+    const sidebarRows = expanded.flatMap(section => ownRows(section, threadRow));
+    const pinRows = uniqueThreadRows(ownRows(pins, threadRow).filter(
+      row => row.getAttribute("data-app-action-sidebar-thread-pinned") === "true" || row.hasAttribute(cloudRowAttribute)
+    ), bindings);
     const desiredRows = mode === "smoke" ? pinRows.slice(0, 1) : pinRows;
-    const layout = layoutRows?.(pinRows, pins);
+    const layout = layoutRows?.(pinRows, pins, sidebarRows);
     for (const existing of selectedRows) if (!desiredRows.includes(existing)) clearRow(existing);
     for (const [index, row] of desiredRows.entries()) {
       if (layout?.pending.has(row)) {
@@ -309,7 +316,6 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
       row.style.setProperty("--prism-native-fraction", String(1 - (rank - 1) / Math.max(1, count - 1) * 0.45));
       selectedRows.add(row);
     }
-    const expanded = sections.filter(section => section.getAttribute("data-app-action-sidebar-section-collapsed") !== "true");
     const projectRows = mode === "smoke" ? [] : expanded.flatMap(
       section => ownRows(section, `[data-app-action-sidebar-project-row][${projectAttribute}]`)
     );
@@ -323,10 +329,7 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
       selectedProjects.add(row);
     }
     if (chatColor && mode !== "smoke") {
-      const visible = new Set(expanded.flatMap(section => ownRows(section, threadRow)).filter((row) => {
-        const thread = readThread(row, bindings);
-        return !selectedRows.has(row) && thread.id && thread.kind === "codex" && thread.hostId === "local";
-      }));
+      const visible = new Set(sidebarRows.filter(row => !selectedRows.has(row) && readThread(row, bindings).id));
       for (const row of chatRows) if (!visible.has(row)) clearChat(row);
       for (const row of visible) {
         row.toggleAttribute("data-prism-chat", true);
@@ -389,7 +392,8 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: [sectionAttribute, threadAttribute, projectAttribute, "data-app-action-sidebar-thread-kind",
+    attributeFilter: [sectionAttribute, threadAttribute, projectAttribute, cloudRowAttribute,
+      "data-app-action-sidebar-project-list-id", "data-app-action-sidebar-thread-kind",
       "data-app-action-sidebar-thread-host-id", "data-app-action-sidebar-thread-pinned", "data-app-action-sidebar-section-collapsed", "hidden"]
   });
   function schedule() {
@@ -432,28 +436,52 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
 
 function readThread(row, clientBindings) {
   const attr = (name) => row.getAttribute("data-app-action-sidebar-thread-" + name);
+  const cloudID = row.getAttribute(cloudRowAttribute);
+  const kind = attr("kind");
   const rawId = attr("id") || "";
-  const kind = attr("kind") || "local";
-  const hostId = attr("host-id") || "local";
-  const local = hostId === "local" && (kind === "local" || kind === "codex");
-  const id = local ? rawId.replace(/^(?:codex:thread:)?local:/, "") : rawId;
-  // Codex can retain its client ID in the DOM after the conversation has a server ID.
-  const binding = (key) => Object.hasOwn(clientBindings, key) ? clientBindings[key] : undefined;
-  const resolved = local && clientBindings ? binding(id) || binding(rawId) || id : id;
-  return { id: resolved, kind: kind === "local" ? "codex" : kind, hostId };
+  if (cloudID || kind === "chatgpt") {
+    return { id: cloudID || rawId.replace(/^chatgpt:conversation:/, ""), kind: "chatgpt" };
+  }
+  const rawKey = rawId.replace(/^codex:thread:/, "");
+  const hostId = attr("host-id") || (rawKey.startsWith("remote:") ? "remote" : "local");
+  const id = rawKey.replace(/^(?:local|remote):/, "");
+  const binding = (key) => clientBindings && Object.hasOwn(clientBindings, key) ? clientBindings[key] : undefined;
+  return { id: binding(id) || binding(rawId) || id, kind: "codex", hostId };
 }
-function projectId(row, state) {
+function projectId(row, state, hostId) {
   if (row.hasAttribute("data-prism-group-project")) return row.dataset.prismGroupProject;
-  const raw = row.getAttribute("data-app-action-sidebar-project-id") || row.closest("[data-app-action-sidebar-project-list-id]")?.getAttribute("data-app-action-sidebar-project-list-id");
+  const raw = row.getAttribute("data-app-action-sidebar-project-id") ||
+    row.closest(projectList)?.getAttribute("data-app-action-sidebar-project-list-id");
   if (!raw) return null;
   const id = raw.replace(/^codex:project:/, "");
-  return state.projectAliases?.[id] ?? id;
+  const kind = row.closest("[data-sidebar-project-kind]")?.getAttribute("data-sidebar-project-kind");
+  if (kind === "remote") return hostId ? state.projectAliasesByHost?.[hostId]?.[id] ?? null
+    : state.remoteProjectIDs?.[id] ?? null;
+  if (kind === "chatgpt" || id.startsWith("g-p-")) return id.startsWith("chatgpt:project:") ? id : "chatgpt:project:" + id;
+  return (hostId ? state.projectAliasesByHost?.[hostId]?.[id] : state.projectAliases?.[id]) ?? id;
+}
+function inferProjectLists(rows, state) {
+  const known = new Set(state.projects.map(project => project.id));
+  const matches = new Map();
+  for (const row of rows) {
+    const list = row.closest(projectList);
+    if (!list || list.closest("[data-prism-group-project]")) continue;
+    const thread = readThread(row, state.clientBindings);
+    if (!thread.id) continue;
+    const id = projectId(row, state, thread.hostId);
+    if (!known.has(id)) continue;
+    const key = threadKey(thread);
+    if (!matches.has(key)) matches.set(key, new Set());
+    matches.get(key).add(id);
+  }
+  return new Map([...matches].filter(([, ids]) => ids.size === 1).map(([key, ids]) => [key, [...ids][0]]));
 }
 function chatTint(row, state) {
   const thread = readThread(row, state.clientBindings);
   const key = threadKey(thread);
-  if (key.startsWith(clientThreadKeyPrefix)) return null;
-  thread.projectId = state.threadProjects?.[key] ?? projectId(row, state);
+  if (isPendingThreadKey(key)) return null;
+  const locations = state.threadProjects ?? {};
+  thread.projectId = Object.hasOwn(locations, key) ? locations[key] : state.projectLists?.get(key);
   return colorFor(thread, state.preferences);
 }
 function projectTint(row, state) {
@@ -461,20 +489,29 @@ function projectTint(row, state) {
   return state.preferences.colors[key] ?? null;
 }
 function makeLayout(rows, state) {
-  const catalog = new Map(state.threads.map((t2) => [threadKey(t2), t2]));
+  const catalog = new Map(state.threads.map((thread) => [threadKey(thread), thread]));
   const resolved = new Map();
   const pending = new Set();
+  const locations = state.threadProjects ?? {};
   for (const row of rows) {
     const thread = readThread(row, state.clientBindings);
     const key = threadKey(thread);
     const known = catalog.get(key);
-    const projectId = known?.projectId ?? state.threadProjects?.[key];
-    if ((!known || known.pending) && !projectId) pending.add(row);
-    else resolved.set(row, { ...(known ?? thread), projectId });
+    const projectId = Object.hasOwn(locations, key) ? locations[key]
+      : known && Object.hasOwn(known, "projectId") ? known.projectId : state.projectLists?.get(key);
+    if ((known?.pending || isPendingThreadKey(key)) && !projectId ||
+        !known && projectId === undefined ||
+        state.preferences.mode === "project" && projectId === undefined) {
+      pending.add(row);
+    } else {
+      resolved.set(row, { ...(known ?? thread), projectId });
+    }
   }
   const visible = [...resolved.values()];
-  const ranked = state.threads.filter(thread => !thread.pending || thread.projectId || state.threadProjects?.[threadKey(thread)]);
-  const subset = visible.length < ranked.length && visible.every((t2, i) => t2.nativeIndex != null && (i === 0 || t2.nativeIndex > visible[i - 1].nativeIndex));
+  const ranked = state.threads.filter(thread => !thread.pending || thread.projectId || state.projectLists?.has(threadKey(thread)));
+  const rankedKeys = new Set(ranked.map(threadKey));
+  const subset = visible.length < ranked.length && visible.every((thread, index) => rankedKeys.has(threadKey(thread)) &&
+    thread.nativeIndex != null && (index === 0 || thread.nativeIndex > visible[index - 1].nativeIndex));
   const ordered = subset ? ranked : visible;
   const prefs = { ...state.preferences, order: [] };
   const groups = groupedThreads(visible, state.projects, prefs);
@@ -486,7 +523,9 @@ function makeLayout(rows, state) {
   for (const group of groups) {
     for (const thread of group.threads) positions.get(threadKey(thread)).groupId = group.id;
   }
-  return { groups, rows: new Map([...resolved].map(([row, thread]) => [row, positions.get(threadKey(thread))])), pending };
+  return { groups, rows: new Map([...resolved].map(([row, thread]) => [
+    row, { ...positions.get(threadKey(thread)), color: colorFor(thread, prefs) }
+  ])), pending };
 }
 
 function el(tag, text) {
@@ -871,7 +910,7 @@ function mountPicker({ panel, isProject, getKey, getPreferences, effectiveColor,
   let editor, previousHistory;
   async function apply(value, source) {
     const key = getKey();
-    if (key.startsWith(clientThreadKeyPrefix)) {
+    if (isPendingThreadKey(key)) {
       report("\u4F1A\u8BDD\u540C\u6B65\u4E2D\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       return;
     }
@@ -1193,6 +1232,7 @@ function createControls({ root, getState, save, signal }) {
       const state = getState();
       return isProject ? projectKey(projectId(row, state)) : threadKey(readThread(row, state.clientBindings));
     };
+    if (isProject && !projectId(row, getState())) return;
     show(paletteButton, isProject ? "\u9879\u76EE\u4E3B\u9898\u8272" : "\u4F1A\u8BDD\u4E3B\u9898\u8272", "color", row);
     picker = mountPicker({
       panel,
@@ -1575,7 +1615,7 @@ button.prism-dot {display:grid;place-items:center;width:${paletteDotSize}px;heig
 `;
 
 function activate({ node, onCleanup }) {
-  if (!node) throw new Error(t("Prism \u9700\u8981\u542F\u7528\u5305\u5185 Node \u540E\u7AEF\u4EE5\u8BFB\u53D6\u9879\u76EE\u5F52\u5C5E\u548C\u4FDD\u5B58\u914D\u8272"));
+  if (!node) throw new Error(t("Prism service is unavailable"));
   const controller = new AbortController();
   const portal = document.createElement("div");
   portal.className = "prism-portal";
@@ -1587,6 +1627,7 @@ function activate({ node, onCleanup }) {
   let state, confirmed, signature, sidebar, appearance, reading, again, failed = false;
   let writes = Promise.resolve(), revision = 0, timer, membership;
   let pinChange, groupTimer, hasPendingPins = false;
+  let visibleThreadKeys = [], visibleSignature, requestedSignature;
   const pending = /* @__PURE__ */ new Set();
   const origin = crypto.randomUUID();
   const controls = createControls({ root: portal, signal: controller.signal, getState: () => state, save });
@@ -1615,7 +1656,7 @@ function activate({ node, onCleanup }) {
     paintState(true);
     const action = writes.then(async () => {
       if (controller.signal.aborted || edit.account !== confirmed?.account) throw new Error("\u4FA7\u680F\u5DF2\u5207\u6362");
-      const result = await node.invoke("update", edit);
+      const result = await node.invoke("update", { ...edit, visibleThreadKeys });
       if (result.account === confirmed?.account) {
         revision++;
         confirmed = result;
@@ -1648,6 +1689,8 @@ function activate({ node, onCleanup }) {
     controls.reset();
     sidebar = next;
     membership = null;
+    visibleThreadKeys = [];
+    visibleSignature = requestedSignature = undefined;
     pinChange = null;
     hasPendingPins = false;
     if (!next) {
@@ -1663,7 +1706,17 @@ function activate({ node, onCleanup }) {
       getClientBindings: () => state?.clientBindings,
       projectColor: (row) => state ? projectTint(row, state) : null,
       chatColor: (row) => state ? chatTint(row, state) : null,
-      layoutRows(rows, section) {
+      layoutRows(rows, section, sidebarRows) {
+        visibleThreadKeys = [...new Set(sidebarRows.flatMap(row => {
+          // The backend resolves aliases. A binding-only refresh must not look like a DOM change.
+          const thread = readThread(row);
+          return thread.id ? [threadKey(thread)] : [];
+        }))].slice(0, 256).sort();
+        const nextSignature = visibleThreadKeys.join("\n");
+        if (visibleSignature !== nextSignature) {
+          visibleSignature = nextSignature;
+          nextRead(250);
+        }
         // This signature tracks the DOM. Resolving a client ID must not start a new refresh window.
         const keys = rows.map((row) => threadKey(readThread(row))).join("\n");
         if (membership !== null && keys !== membership) {
@@ -1673,6 +1726,7 @@ function activate({ node, onCleanup }) {
         }
         membership = keys;
         if (!state) return;
+        state.projectLists = inferProjectLists(sidebarRows, state);
         const view = makeLayout(rows, state);
         hasPendingPins = view.pending.size > 0;
         const remaining = pinChange ? pinChange.at + 400 - performance.now() : 0;
@@ -1698,7 +1752,8 @@ function activate({ node, onCleanup }) {
       try {
         const before = revision;
         const requestedFor = pinChange;
-        const current = await node.invoke("snapshot", {});
+        requestedSignature = visibleSignature;
+        const current = await node.invoke("snapshot", { visibleThreadKeys });
         if (controller.signal.aborted) return;
         if (revision !== before) {
           again = true;
@@ -1738,7 +1793,7 @@ function activate({ node, onCleanup }) {
       if (controller.signal.aborted) return;
       if (failed) nextRead(3e3);
       else if (pinChange?.reads === 0) nextRead(Math.max(0, pinChange.at + 250 - performance.now()));
-      else if (pinChange?.reads === 1 && hasPendingPins) nextRead(250);
+      else if ((pinChange?.reads === 1 && hasPendingPins) || requestedSignature !== visibleSignature) nextRead(250);
       else nextRead();
     });
     return reading;

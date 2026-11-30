@@ -166,11 +166,12 @@ if __name__ == "__main__":
         print("PASS upgrade reports shipped builtin versions and preserves all existing JSON")
 
     upgrades = [
-        ("custom-background", "1.3.18", "1.3.20", "src/thread-clipping.js"),
-        ("custom-background", "1.3.19", "1.3.20", "src/thread-clipping.js"),
-        ("prism", "0.1.11", "0.1.14", "renderer.js"),
-        ("prism", "0.1.12", "0.1.14", "renderer.js"),
-        ("prism", "0.1.13", "0.1.14", "renderer.js"),
+        (plugin, old, new, entry)
+        for plugin, versions, new, entry in (
+            ("custom-background", ["1.3.18", "1.3.19", "1.3.20"], "1.3.21", "src/index.js"),
+            ("prism", ["0.1.11", "0.1.12", "0.1.13", "0.1.14"], "0.1.15", "renderer.js"),
+        )
+        for old in versions
     ]
     for plugin, old_version, new_version, source_file in upgrades:
         with TemporaryDirectory(prefix="packpier-builtin-upgrade-") as tmp:
@@ -187,6 +188,9 @@ if __name__ == "__main__":
                 manifest = previous if name == plugin else json.loads((bundles / name / "package.json").read_bytes())
                 (path / "package.json").write_text(json.dumps(manifest))
             (installed / "old-source.js").write_text(f"// {old_version} renderer")
+            if plugin == "custom-background":
+                (installed / "src").mkdir()
+                (installed / "src/thread-clipping.js").write_text("// legacy per-scroll clipping")
             (store / "Backups").mkdir()
 
             disabled = [plugin]
@@ -202,7 +206,7 @@ if __name__ == "__main__":
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps(value, ensure_ascii=False, indent=2))
             local = user_files.pop(installed / "local.json")
-            original = {path.name: path.read_bytes() for path in installed.iterdir()}
+            original = {path.relative_to(installed): path.read_bytes() for path in installed.rglob("*") if path.is_file()}
             originals = {path: path.read_bytes() for path in user_files}
             favorite = home / "Pictures/Packpier/收藏/fixture.png"
             favorite.parent.mkdir(parents=True)
@@ -219,9 +223,11 @@ if __name__ == "__main__":
                 assert row["manifest"]["version"] == row["activeBuild"]["version"] == new_version
                 assert json.loads((installed / "package.json").read_bytes())["version"] == new_version
                 assert (installed / source_file).read_bytes() == (bundles / plugin / source_file).read_bytes()
+                if plugin == "custom-background":
+                    assert not (installed / "src/thread-clipping.js").exists()
                 backup, = (store / "Backups").iterdir()
                 assert backup.name.startswith(f"{plugin}-{old_version}-")
-                assert {path.name: path.read_bytes() for path in backup.iterdir()} == original
+                assert {path.relative_to(backup): path.read_bytes() for path in backup.rglob("*") if path.is_file()} == original
                 assert json.loads((backup / "local.json").read_bytes()) == local
                 assert all(path.read_bytes() == data for path, data in originals.items())
                 assert favorite.read_bytes() == b"fixture image"

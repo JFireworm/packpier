@@ -38,6 +38,9 @@ done
 rm -rf "$app/Contents/Resources/WindowHost"
 mkdir -p "$app/Contents/Resources/WindowHost"
 /usr/bin/ditto "$out/Renderer/window-effects.iife.js" "$app/Contents/Resources/WindowHost/window-effects.js"
+"${PYTHON:-/usr/bin/python3}" Scripts/plugin-archives.py \
+    --runtime-archives "$app/Contents/Resources/Marketplace/Runtime" \
+    --esbuild "$renderer_stage/node_modules/.bin/esbuild"
 cp Info.plist "$app/Contents/Info.plist"
 if [[ "${1:-}" == "--wechat-test" ]]; then
     cp Plugins/WeChatCeladon/catalog.json "$app/Contents/Resources/Marketplace/catalog.json"

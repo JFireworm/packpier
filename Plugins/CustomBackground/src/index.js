@@ -11,7 +11,6 @@ import {
   normalizeBackgroundKind as normalizeKind,
 } from "./background-mode.js";
 import { isCodexPetRendererLocation } from "./renderer-scope.js";
-import { createThreadClipping, THREAD_CLIP_ANCHORS } from "./thread-clipping.js";
 import { effectiveCSSZoom } from "./css-zoom.js";
 
 const RUNTIME_KEY = Symbol.for("codex-tweaks.codex-custom-background.runtime");
@@ -41,7 +40,6 @@ const PAGE_ANCHOR_SELECTOR = [
   "button[data-settings-panel-slug]",
   "aside.app-shell-left-panel",
   'main[class*="MainContentSurface"]',
-  THREAD_CLIP_ANCHORS,
 ].join(", ");
 const MASK_DEFAULTS = Object.freeze({
   light: Object.freeze({ color: "#f6f6f6", opacity: 0.72 }),
@@ -171,6 +169,10 @@ export function activate({ api, node, ui }) {
   }
 
   function removeLegacySurfaceMarkers() {
+    for (const transcript of document.querySelectorAll("[data-packpier-cbgp-transcript-clip]")) {
+      transcript.removeAttribute("data-packpier-cbgp-transcript-clip");
+      transcript.style.removeProperty("--ct-cbgp-transcript-clip");
+    }
     for (const marker of LEGACY_SURFACE_MARKERS) {
       for (const node of document.querySelectorAll(`[${marker}]`)) {
         node.removeAttribute(marker);
@@ -226,7 +228,6 @@ export function activate({ api, node, ui }) {
   let windowFrostSurface = null;
   let windowFrostObserver = null;
   let windowFrostClip = "";
-  const threadClipping = createThreadClipping();
   let signShuffle = null;
   let settingsPaneNode = null;
   let previewTheme = document.documentElement.matches('[data-theme="light"], .electron-light') ? "light" : "dark";
@@ -552,11 +553,6 @@ export function activate({ api, node, ui }) {
     }
   }
 
-  function syncBackgroundLayout() {
-    syncWindowFrost();
-    threadClipping.sync(runtimeHost.hasAttribute(THEME_MARKER) ? getActivePageRoot() : null);
-  }
-
   function applyWallpaper() {
     if (disposed) return;
     const transparent = isTransparentBackgroundActive(
@@ -575,7 +571,7 @@ export function activate({ api, node, ui }) {
       node.style.removeProperty("--ct-cbgp-bg-image");
       runtimeHost.removeAttribute(THEME_MARKER);
       removeFrostAppearance();
-      syncBackgroundLayout();
+      syncWindowFrost();
       return;
     }
     if (url) {
@@ -586,11 +582,10 @@ export function activate({ api, node, ui }) {
     node.hidden = false;
     runtimeHost.setAttribute(THEME_MARKER, "");
     applyFrostAppearance();
-    syncBackgroundLayout();
+    syncWindowFrost();
   }
 
   function removeWallpaper() {
-    threadClipping.clear();
     runtimeHost.removeAttribute(THEME_MARKER);
     runtimeHost.removeAttribute(TRANSPARENT_MARKER);
     removeFrostAppearance();
@@ -2022,7 +2017,7 @@ export function activate({ api, node, ui }) {
       applyWallpaper();
       return;
     }
-    syncBackgroundLayout();
+    syncWindowFrost();
   }
 
   function scheduleDOMSync() {

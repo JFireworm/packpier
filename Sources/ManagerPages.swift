@@ -30,6 +30,7 @@ private struct Panel<Content: View>: View {
 struct SettingsPage: View {
     @Binding var appearance: String
     @Binding var language: String
+    @ObservedObject var pluginUpdates: BuiltInPluginUpdates
     let revealLog: () -> Void
     var body: some View {
         Panel(title:"Packpier 版本") {
@@ -46,6 +47,11 @@ struct SettingsPage: View {
             }
             Divider()
             UpdateSettings()
+        }
+        Panel(title:"内置插件更新") {
+            Toggle("自动更新内置插件", isOn: Binding(get: { pluginUpdates.automatic }, set: pluginUpdates.setAutomatic))
+                .toggleStyle(.switch).accessibilityIdentifier("settings.automaticBuiltInPluginUpdates")
+            Text("按插件下载和安装兼容的新版本。Packpier 软件更新单独检查。").foregroundStyle(.secondary)
         }
         LoginItemRow()
         Panel(title:"外观与语言") {

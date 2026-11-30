@@ -10,6 +10,6 @@ HOME="$test_home" CFFIXED_USER_HOME="$test_home" PACKPIER_TEST_APP="${PACKPIER_T
 xcrun swiftc -swift-version 5 -parse-as-library -module-cache-path build/ModuleCache Loader/NativeJSON.swift Loader/Services/*.swift Tests/NativeServices.swift -o build/native-service-tests
 HOME="$test_home" CFFIXED_USER_HOME="$test_home" ./build/native-service-tests
 xcrun swiftc -swift-version 5 -parse-as-library -module-cache-path build/ModuleCache \
-    Sources/{SharedTypes,LocalPackage,BuiltInPackageIDs}.swift Loader/{PluginLibrary,SystemNode,NodeSource,NodeWorker,ThirdPartyNodes}.swift \
+    Sources/{SharedTypes,LocalPackage,BuiltInPackageIDs,BuiltInPluginFeed}.swift Loader/{PluginLibrary,BuiltInPluginStore,SystemNode,NodeSource,NodeWorker,ThirdPartyNodes}.swift \
     Tests/SystemNodeCheck.swift -o build/system-node-tests
 HOME="$test_home" CFFIXED_USER_HOME="$test_home" ./build/system-node-tests

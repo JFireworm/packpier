@@ -10,6 +10,8 @@ async function checkTransparentWindow(effects, storageKey) {
   const fixture = document.createElement("div");
   fixture.innerHTML = `<style>
       #window-fixture { position: fixed; top: 16px; left: 16px; width: 320px; z-index: 100; }
+      #window-fixture { --color-surface: #bad0dd; --color-text: #09243b; }
+      #divider { height: 1px; }
       #timeline { height: 240px; overflow-y: auto; }
       #transcript { height: 720px; background: blue; }
       #top-fade, #footer-fade::before { background-image: linear-gradient(transparent, white); }
@@ -22,6 +24,7 @@ async function checkTransparentWindow(effects, storageKey) {
     </style>
     <div class="macos-window-backdrop" style="opacity: 0"></div>
     <section id="window-fixture" data-app-shell-main-surface="default">
+      <div id="divider" data-app-shell-rail-header-divider></div>
       <div id="top-fade" aria-hidden="true" class="pointer-events-none bg-[image:var(--app-shell-content-fade,linear-gradient(to_bottom,currentColor,transparent))]"></div>
       <div id="timeline" data-app-action-timeline-scroll>
         <div id="transcript" class="[container-name:thread-content]">Chat content</div>
@@ -45,166 +48,82 @@ async function checkTransparentWindow(effects, storageKey) {
   });
   const timeline = fixture.querySelector("#timeline");
   const transcript = fixture.querySelector("#transcript");
-  const subscriptions = new Set();
+  let scrollListeners = 0;
   const add = timeline.addEventListener.bind(timeline);
-  const remove = timeline.removeEventListener.bind(timeline);
-  timeline.addEventListener = (type, callback, options) => {
-    if (type === "scroll") subscriptions.add(callback);
-    add(type, callback, options);
+  timeline.addEventListener = (type, ...args) => {
+    if (type === "scroll") scrollListeners++;
+    add(type, ...args);
   };
-  timeline.removeEventListener = (type, callback, options) => {
-    if (type === "scroll") subscriptions.delete(callback);
-    remove(type, callback, options);
-  };
-
-  const NativeResizeObserver = window.ResizeObserver;
-  const observed = new Set();
-  window.ResizeObserver = class extends NativeResizeObserver {
-    observe(target) {
-      if (target === transcript) observed.add(this);
-      super.observe(target);
-    }
-    disconnect() {
-      observed.delete(this);
-      super.disconnect();
-    }
-  };
-  const requestFrame = window.requestAnimationFrame;
-  const cancelFrame = window.cancelAnimationFrame;
-  const frames = new Map();
-  let frameId = 0;
-  // Drive frames explicitly because headless Chromium uses virtual time.
-  window.requestAnimationFrame = callback => {
-    frames.set(++frameId, callback);
-    return frameId;
-  };
-  window.cancelAnimationFrame = id => frames.delete(id);
-  function renderFrame() {
-    const callbacks = [...frames.values()];
-    frames.clear();
-    for (const callback of callbacks) callback(performance.now());
-  }
-
-  const nativePaint = paint();
-  const previous = localStorage.getItem(storageKey);
-  localStorage.setItem(storageKey, JSON.stringify({ kind: "transparent", frostEnabled: true }));
-  const state = { enabled: true, packages: [{ id: "custom-background" }] };
-  effects.apply(state);
-  check(document.documentElement.hasAttribute("data-packpier-cbgp-transparent"), "Transparent mode did not mount");
-  for (const opacity of ["1", "0"]) {
-    backdrop.style.opacity = opacity;
-    const actual = paint();
-    check(actual.backdrop === "0" && actual.topFade === "none" && actual.footerFade === "none" &&
-      actual.footerFill === "rgba(0, 0, 0, 0)", `Native decorations are visible at backdrop opacity ${opacity}: ${JSON.stringify(actual)}`);
-  }
-  for (const selector of ["#composer", "#dialog"]) {
-    check(getComputedStyle(fixture.querySelector(selector)).backgroundColor === "rgb(255, 255, 255)",
-      `Background override affected ${selector}`);
-  }
-
-  check(subscriptions.size === 1 && observed.size === 1, "Missing clipping subscriptions");
-  const { left, top } = timeline.getBoundingClientRect();
-  const transcriptAt = y => document.elementsFromPoint(left + 16, top + y).includes(transcript);
+  let rectReads = 0;
   const measure = transcript.getBoundingClientRect.bind(transcript);
-  let reads = 0;
-  transcript.getBoundingClientRect = () => {
-    reads++;
-    return measure();
-  };
-  timeline.scrollTop = 160;
-  for (let i = 0; i < 5; i++) timeline.dispatchEvent(new Event("scroll"));
-  check(reads === 0, "Scroll measured layout before the animation frame");
-  renderFrame();
-  check(reads === 1, "Scroll did not coalesce to one layout measurement");
-  const visible = [18, 110, 222].map(transcriptAt);
-  check(!visible[0] && visible[1] && !visible[2],
-    `Unexpected scroll boundary at ${timeline.scrollTop}: ${visible.join(", ")} (${getComputedStyle(transcript).clipPath})`);
-  footerFade.style.height = "96px";
-  window.dispatchEvent(new Event("resize"));
-  await new Promise(resolve => setTimeout(resolve, 120));
-  renderFrame();
-  check(transcriptAt(110) && !transcriptAt(160), "Growing the composer did not update the transcript boundary");
-  const composer = fixture.querySelector("#composer");
-  const composerBox = composer.getBoundingClientRect();
-  check(document.elementFromPoint(composerBox.x + 8, composerBox.y + 8) === composer,
-    "Clipping the transcript affected interaction with the composer");
-
-  const scroll = () => {
-    timeline.dispatchEvent(new Event("scroll"));
-    renderFrame();
-  };
+  transcript.getBoundingClientRect = () => { rectReads++; return measure(); };
+  const writes = [];
+  const observer = new MutationObserver(records => writes.push(...records));
+  observer.observe(transcript, { attributes: true });
+  const previous = localStorage.getItem(storageKey);
+  const nativePaint = paint();
   const surface = fixture.querySelector("#window-fixture");
-  const frost = document.querySelector("[data-packpier-cbgp-window-frost]");
-  transcript.style.height = "12000px";
-  timeline.scrollTop = 6500;
-  for (const zoom of [1.25, 0.8]) {
-    fixture.style.zoom = String(zoom);
-    window.dispatchEvent(new Event("resize"));
-    await new Promise(resolve => setTimeout(resolve, 110));
-    scroll();
-    check(Math.abs(transcript.currentCSSZoom - zoom) < 0.01, "Transcript must inherit the fixture zoom");
-    const x = timeline.getBoundingClientRect().left + 16;
-    const visibleAt = y => document.elementsFromPoint(x, y).includes(transcript);
-    const topEdge = topFade.getBoundingClientRect().bottom;
-    const bottomEdge = footerFade.getBoundingClientRect().top;
-    check(!visibleAt(topEdge - 3) && visibleAt(topEdge + 3) &&
-      visibleAt(bottomEdge - 3) && !visibleAt(bottomEdge + 3),
-      `Transcript clip missed viewport boundaries at zoom ${zoom}: ${getComputedStyle(transcript).clipPath}`);
-
-    const { left, top, right, bottom } = surface.getBoundingClientRect();
-    const polygon = [...frost.style.clipPath.matchAll(/(-?[\d.]+)px/g)].map(match => Number(match[1]));
-    check(frost.parentElement === document.body && frost.currentCSSZoom === 1 &&
-      [left, top, right, top, right, bottom, left, bottom].every((value, i) =>
-        Math.abs(polygon[i + 10] - value) < 0.01), "The frost cutout did not follow the zoomed surface");
+  const state = { enabled: true, packages: [{ id: "custom-background" }] };
+  const clipRemoved = () => getComputedStyle(transcript).clipPath === "none" &&
+    !transcript.hasAttribute("data-packpier-cbgp-transcript-clip") &&
+    !transcript.style.getPropertyValue("--ct-cbgp-transcript-clip");
+  const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+  for (const kind of ["transparent", "url"]) {
+    for (const frostEnabled of [false, true]) {
+      localStorage.setItem(storageKey, JSON.stringify({ kind, url: image, frostEnabled }));
+      effects.apply(state);
+      check(document.documentElement.hasAttribute("data-packpier-cbgp-theme"), kind + " did not mount");
+      check(document.documentElement.hasAttribute("data-packpier-cbgp-transparent") === (kind === "transparent"),
+        "Wrong transparent marker");
+      const protectedPaint = paint();
+      check(protectedPaint.topFade === "none" && protectedPaint.footerFade.startsWith("linear-gradient(") &&
+        protectedPaint.footerFill !== "rgba(0, 0, 0, 0)" && protectedPaint.footerFill !== nativePaint.footerFill,
+        "The footer must keep a tinted solid surface and fade: " + JSON.stringify(protectedPaint));
+      check(getComputedStyle(fixture.querySelector("#dialog")).backgroundColor === "rgb(255, 255, 255)",
+        "Background override affected dialogs");
+      const frost = document.querySelector("[data-packpier-cbgp-window-frost]");
+      check(Boolean(frost && !frost.hidden) === frostEnabled, "Wrong control frost state");
+      transcript.style.height = "12000px";
+      for (const zoom of [1, 1.25, 0.8]) {
+        fixture.style.zoom = String(zoom);
+        window.dispatchEvent(new Event("resize"));
+        await new Promise(resolve => setTimeout(resolve, 90));
+        writes.length = 0;
+        observer.takeRecords();
+        for (const offset of [20, 6500, 9300]) {
+          timeline.scrollTop = offset;
+          timeline.dispatchEvent(new Event("scroll"));
+        }
+        await new Promise(resolve => setTimeout(resolve, 40));
+        const bounds = timeline.getBoundingClientRect();
+        const x = bounds.left + 16;
+        const above = document.elementsFromPoint(x, bounds.top - 3);
+        const below = document.elementsFromPoint(x, bounds.top + 4);
+        check(!above.includes(transcript) && below.includes(transcript),
+          `Native top boundary at zoom ${zoom}: ${above.map(node => node.id)} / ${below.map(node => node.id)}`);
+        check(clipRemoved() && !writes.length && !rectReads && !scrollListeners,
+          "Scrolling scheduled legacy transcript work");
+        if (frostEnabled) {
+          const { left, top, right, bottom } = surface.getBoundingClientRect();
+          const polygon = [...frost.style.clipPath.matchAll(/(-?[\d.]+)px/g)].map(match => Number(match[1]));
+          check(frost.parentElement === document.body && frost.currentCSSZoom === 1 &&
+            [left, top, right, top, right, bottom, left, bottom].every((value, i) =>
+              Math.abs(polygon[i + 10] - value) < 0.01), "The frost cutout did not follow the zoomed surface");
+        }
+      }
+      footerFade.style.height = "96px";
+      const composer = fixture.querySelector("#composer").getBoundingClientRect();
+      check(document.elementFromPoint(composer.x + 8, composer.y + 8)?.id === "composer",
+        "The footer protection intercepted the composer");
+      footerFade.style.removeProperty("height");
+      fixture.style.removeProperty("zoom");
+      effects.apply({ ...state, enabled: false });
+      check(clipRemoved() && JSON.stringify(paint()) === JSON.stringify(nativePaint), "Native footer paint did not recover");
+    }
   }
-  fixture.style.removeProperty("zoom");
-  for (const height of [204, 220]) {
-    footerFade.style.height = `${height}px`;
-    scroll();
-    check(getComputedStyle(transcript).clipPath === "none" && transcriptAt(110),
-      "Equal or inverted boundaries hid the transcript instead of clearing the clip");
-  }
-  footerFade.style.height = "96px";
-  scroll();
-  check(transcriptAt(110) && !transcriptAt(160), "Clipping did not recover when the boundaries became valid");
-  transcript.style.removeProperty("height");
-  timeline.scrollTop = 160;
-  scroll();
-
-  const marker = "data-packpier-cbgp-transcript-clip";
-  const clearClip = () => !transcript.hasAttribute(marker) &&
-    !transcript.style.getPropertyValue("--ct-cbgp-transcript-clip") &&
-    getComputedStyle(transcript).clipPath === "none" && !subscriptions.size && !observed.size;
-
-  topFade.remove();
-  await new Promise(resolve => setTimeout(resolve, 120));
-  check(clearClip(), "Unrecognized Codex layout did not fall back to native scrolling");
-  timeline.before(topFade);
-  await new Promise(resolve => setTimeout(resolve, 120));
-  check(transcript.hasAttribute(marker) && subscriptions.size === 1 && observed.size === 1, "Clipping did not recover");
-
-  const stopEffect = [
-    () => effects.apply({ ...state, enabled: false }),
-    () => effects.close(),
-  ];
-  for (const stop of stopEffect) {
-    effects.apply(state);
-    renderFrame();
-    const beforeScroll = reads;
-    timeline.dispatchEvent(new Event("scroll"));
-    check(frames.size === 1, "Scroll did not queue a clipping frame");
-    stop();
-    check(clearClip() && frames.size === 0, "Clipping attributes or subscriptions survived teardown");
-    renderFrame();
-    check(reads === beforeScroll, "A clipping update ran after teardown");
-    backdrop.style.opacity = "0";
-    check(JSON.stringify(paint()) === JSON.stringify(nativePaint), "Teardown did not restore native decorations");
-    check(transcriptAt(18) && transcriptAt(222), "Teardown did not restore native scrolling");
-  }
-  window.ResizeObserver = NativeResizeObserver;
-  window.requestAnimationFrame = requestFrame;
-  window.cancelAnimationFrame = cancelFrame;
-  localStorage.setItem(storageKey, previous);
+  observer.disconnect();
+  if (previous === null) localStorage.removeItem(storageKey);
+  else localStorage.setItem(storageKey, previous);
   fixture.remove();
 }
 
@@ -446,6 +365,92 @@ function checkPalettePlacement() {
   check(document.querySelector('.prism-pop:not([hidden])[role="dialog"]'), "The narrow row lost keyboard access to the color picker");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   fixture.remove();
+}
+
+async function checkMixedPrismRows() {
+  const aside = document.querySelector("[data-sidebar-navigation-root]");
+  const fixture = document.createElement("aside");
+  fixture.dataset.sidebarNavigationRoot = "";
+  const nativeRow = (id, host, extra = "") => `<div data-app-action-sidebar-thread-row
+    data-app-action-sidebar-thread-kind="local" data-app-action-sidebar-thread-host-id="${host}"
+    data-app-action-sidebar-thread-id="local:${id}" ${extra}>Fixture chat</div>`;
+  const pinned = 'data-app-action-sidebar-thread-pinned="true"';
+  fixture.innerHTML = `
+    <section data-app-action-sidebar-section data-app-action-sidebar-section-heading="Pinned">
+      <h2>Pinned</h2><div role="list">
+        <div role="listitem">${nativeRow("shared", "local", pinned + ' id="mixed-local"')}</div>
+        <div role="listitem">${nativeRow("shared", "ssh:work", pinned + ' id="mixed-remote"')}</div>
+        <div role="listitem"><div id="mixed-cloud" data-sidebar-archive-chatgpt-id="cloud">Cloud</div></div>
+        <div role="listitem">${nativeRow("unassigned", "local", pinned + ' id="mixed-unassigned"')}</div>
+      </div>
+    </section>
+    <section data-app-action-sidebar-section data-app-action-sidebar-section-heading="Projects">
+      <div data-app-action-sidebar-project-list-id="local-project">
+        ${nativeRow("shared", "local")}${nativeRow("unassigned", "local")}
+      </div>
+    </section>
+    <section data-app-action-sidebar-section data-app-action-sidebar-section-heading="Recent">
+      ${nativeRow("recent", "local", 'id="mixed-recent"')}
+    </section>`;
+  aside.replaceWith(fixture);
+  const remote = "codex:thread:ssh%3Awork:shared";
+  const cloud = "chatgpt:conversation:cloud";
+  const recent = "codex:thread:local:recent";
+  const remoteProject = "remote:ssh%3Awork:project";
+  const cloudProject = "chatgpt:project:project";
+  const edits = [];
+  let requestedRecent = false;
+  const preferences = { mode: "project", order: [], colors: {
+    "project:local-project": "#89ABCD", ["project:" + remoteProject]: "#F2AA83", ["project:" + cloudProject]: "#82C991"
+  }, threadColorModes: { "codex:thread:local:shared": "project", [remote]: "project", [cloud]: "project", [recent]: "project" } };
+  const effects = createWindowEffects({
+    prismService: {
+      on: () => () => {},
+      invoke(method, { operation, visibleThreadKeys }) {
+        requestedRecent ||= visibleThreadKeys.includes(recent);
+        if (method === "update") {
+          edits.push(operation.key);
+          preferences.colors[operation.key] = operation.value;
+        }
+        return {
+          account: "mixed", preferences, language: "en",
+          projects: [{ id: "local-project", name: "Local" }, { id: remoteProject, name: "Remote" },
+            { id: cloudProject, name: "Cloud" }],
+          threads: [{ id: "shared", hostId: "local", nativeIndex: 1 },
+            { id: "shared", hostId: "ssh:work", projectId: remoteProject, nativeIndex: 2 },
+            { id: "cloud", kind: "chatgpt", projectId: cloudProject, nativeIndex: 3 },
+            { id: "unassigned", hostId: "local", projectId: null, nativeIndex: 4 }],
+          threadProjects: { [remote]: remoteProject, [cloud]: cloudProject, "codex:thread:local:unassigned": null,
+            ...(requestedRecent ? { [recent]: "local-project" } : {}) },
+        };
+      },
+    },
+  });
+  try {
+    const result = effects.apply({ enabled: true, packages: [{ id: "prism" }] });
+    check(result.mounted.includes("prism"), "Mixed-host fixture failed to mount");
+    await new Promise(resolve => setTimeout(resolve, 460));
+    const color = id => document.getElementById(id).style.getPropertyValue("--prism-native-color");
+    check(requestedRecent && color("mixed-recent") === "#89ABCD", "A visible recent row lost its inherited project color");
+    check(color("mixed-local") === "#89ABCD" && color("mixed-remote") === "#F2AA83" &&
+      color("mixed-cloud") === "#82C991", "Host identity and DOM project fallback did not agree");
+    check(!color("mixed-unassigned") && [...fixture.querySelectorAll(".prism-group-toggle span")]
+      .some(label => label.textContent === "No project"),
+      "Explicitly unassigned membership was overridden by a duplicate project row");
+    for (const [id, key] of [["mixed-remote", remote], ["mixed-cloud", cloud]]) {
+      document.getElementById(id).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      const dot = document.querySelector(".prism-dot:not([hidden])");
+      check(dot, "Missing picker for " + id);
+      dot.click();
+      document.querySelector(".prism-pop:not([hidden]) .prism-swatches button[data-color]").click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      check(edits.at(-1) === key, "Wrong preference key for " + id);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    }
+  } finally {
+    effects.close();
+    fixture.replaceWith(aside);
+  }
 }
 
 async function run() {
@@ -720,6 +725,7 @@ async function run() {
   nativeSheet.remove();
   check(![...document.querySelectorAll("[style]")].some(el => el.style.getPropertyValue("--prism-native-color")),
     "Prism row colors survived shutdown");
+  await checkMixedPrismRows();
   await checkTransparentWindow(effects, storageKey);
   const host = globalThis.__PACKPIER__;
   const navState = { enabled: true, packages: [{id:"p-sign"}, {id:"custom-background"}] };
@@ -755,7 +761,7 @@ async function run() {
       check(sheet.hidden, "Escape did not close settings");
       const dialog = document.createElement("div");
       dialog.setAttribute("role", "dialog");
-      dialog.innerHTML = '<nav><div data-settings-nav-scroll-container><button data-settings-panel-slug="appearance">外观</button><button data-settings-panel-slug="voice">语音</button></div></nav><div data-settings-panel><div>Native page</div></div>';
+      dialog.innerHTML = '<style>.bg-secondary-ghost-hover{background-color:rgb(51,52,53)}</style><nav><div data-settings-nav-scroll-container><input aria-label="Search settings"><button class="sidebar-item bg-secondary-ghost-hover" aria-label="Profile">Profile</button><button data-settings-panel-slug="appearance">外观</button><button class="bg-secondary-ghost-hover" aria-current="page" data-settings-panel-slug="voice">语音</button></div></nav><div data-settings-panel><div>Native page</div></div>';
       const delayed = dialog.querySelector('[data-settings-panel-slug="appearance"]');
       delayed.removeAttribute("data-settings-panel-slug");
       document.body.append(dialog);
@@ -767,17 +773,37 @@ async function run() {
       const native = dialog.querySelector("[data-settings-panel]").firstElementChild;
       check(item.matches("[data-packpier-background-nav]") && item.textContent === "自定义背景", "Missing App settings entry");
       item.click();
+      const voice = dialog.querySelector('[data-settings-panel-slug="voice"]');
+      check(dialog.querySelectorAll('nav [aria-current="page"]').length === 1 && item.getAttribute("aria-current") === "page" &&
+        voice.hasAttribute("data-packpier-background-suppressed") && getComputedStyle(voice).backgroundColor === "rgba(0, 0, 0, 0)" &&
+        getComputedStyle(voice.parentElement).display !== "none", "The previous native selection is still active or navigation is hidden");
+      dialog.querySelector("input").click();
+      check(item.hasAttribute("aria-current"), "Search closed the inline settings despite no route change");
       const firstPaintTiles = dialog.querySelectorAll('[data-slot="favorites-grid"] .ct-cbgp-tile').length;
       check(firstPaintTiles > 0 && firstPaintTiles <= 8, "Thumbnail work blocked first paint: " + firstPaintTiles);
       check(native.parentNode.querySelector("[data-packpier-background-pane]")?.textContent.includes("收藏"), "Missing embedded background pane");
       check(sheet.hidden && getComputedStyle(native).display === "none", "Incorrect pane layering");
       if (i === 0) checkHistoryMenuZoom(dialog);
       dialog.querySelector('[data-settings-panel-slug="voice"]').click();
-      check(getComputedStyle(native).display !== "none" && !dialog.querySelector("[data-packpier-background-pane]"), "Native tab did not recover");
+      check(getComputedStyle(native).display !== "none" && !dialog.querySelector("[data-packpier-background-pane]") &&
+        voice.getAttribute("aria-current") === "page" && getComputedStyle(voice).backgroundColor === "rgb(51, 52, 53)" &&
+        !dialog.querySelector("[data-packpier-background-active]"), "Native tab did not recover");
       appearance.after(appearance.cloneNode(true));
       appearance.remove();
       await Promise.resolve();
       check(dialog.querySelectorAll("[data-packpier-background-nav]").length === 1, "Duplicate nav item after rerender");
+      const profile = dialog.querySelector('button[aria-label="Profile"]');
+      voice.removeAttribute("aria-current");
+      profile.setAttribute("aria-current", "page");
+      item.click();
+      check(!profile.hasAttribute("aria-current") && profile.hasAttribute("data-packpier-background-suppressed"),
+        "Navigation rows without a panel slug must also relinquish selection");
+      dialog.hidden = true;
+      await Promise.resolve();
+      check(!dialog.querySelector("[data-packpier-background-pane]") && profile.getAttribute("aria-current") === "page",
+        "A closed but still mounted dialog retained the custom pane");
+      dialog.hidden = false;
+      await Promise.resolve();
       item.click();
       dialog.remove();
       await Promise.resolve();

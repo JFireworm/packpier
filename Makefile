@@ -21,6 +21,7 @@ integration: build
 	$(PYTHON) Tests/packaged-loader.py
 	$(PYTHON) Tests/third-party-node.py
 	$(PYTHON) Tests/plugin-library.py
+	$(PYTHON) Tests/plugin-updates.py
 	$(PYTHON) Tests/window-effects.py
 	$(PYTHON) Tests/window-takeover.py
 check: lint unit integration

@@ -24,14 +24,16 @@ private struct InstalledPlugin {
     let dependencies: [String]
     var dependencyError: String?
 
-    init(directory: URL, overrides: Object, bundledManifests: [String: Object] = [:]) throws {
+    init(directory: URL, overrides: Object, bundledManifests: [String: Object] = [:],
+         rendererVersions: [String: String] = [:]) throws {
         let file = directory.appendingPathComponent("package.json")
         guard try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
             throw LibraryError("Unexpected manifest symlink")
         }
         let stored = try readObject(file)
         guard let id = stored["name"] as? String, !id.isEmpty else { throw LibraryError("Missing package name") }
-        let manifest = bundledManifests[id] ?? stored
+        var manifest = bundledManifests[id] ?? stored
+        if let version = rendererVersions[id] { manifest["version"] = version }
         guard manifest["name"] as? String == id,
               let version = manifest["version"] as? String, !version.isEmpty,
               let adapter = (manifest["packpier"] ?? manifest["codexTweaks"]) as? Object,
@@ -52,6 +54,7 @@ final class PluginLibrary {
     private let lock: Int32
 
     private let bundledManifests: [String: Object]
+    private let builtIns: BuiltInPluginStore?
 
     init(root: URL, bundled: URL? = nil) throws {
         var manifests: [String: Object] = [:]
@@ -62,7 +65,6 @@ final class PluginLibrary {
                 manifests[id] = plugin.manifest
             }
         }
-        self.bundledManifests = manifests
         self.root = root
         guard try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]).isDirectory == true,
               try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
@@ -76,8 +78,27 @@ final class PluginLibrary {
             throw LibraryError("The library is in use")
         }
         lock = fd
+        do {
+            if let bundled {
+                let resources = bundled.deletingLastPathComponent()
+                let runtime = resources.appendingPathComponent("Marketplace/Runtime", isDirectory: true)
+                if FileManager.default.fileExists(atPath: runtime.path) {
+                    let info = try Data(contentsOf: resources.deletingLastPathComponent().appendingPathComponent("Info.plist"))
+                    let settings = try PropertyListSerialization.propertyList(from: info, format: nil) as? Object ?? [:]
+                    builtIns = try BuiltInPluginStore(root: root.appendingPathComponent("BuiltInUpdates"),
+                                                     runtime: runtime, trust: .init(info: settings))
+                } else { builtIns = nil }
+            } else { builtIns = nil }
+        } catch {
+            close(fd)
+            throw error
+        }
+        for id in BuiltInPackages.ids {
+            if let baseline = builtIns?.baseline(id) { manifests[id] = baseline.manifest }
+        }
+        self.bundledManifests = manifests
         try finishPendingRemoval()
-        if let bundled { try upgradeBuiltIns(from: bundled) }
+        if let bundled, builtIns?.hasBootstrap != true { try upgradeBuiltIns(from: bundled) }
     }
 
     deinit { close(lock) }
@@ -99,11 +120,14 @@ final class PluginLibrary {
         let folders = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
         var remaining: [InstalledPlugin] = []
         var ids = Set<String>()
+        var rendererVersions: [String: String] = [:]
+        for id in BuiltInPackages.ids { rendererVersions[id] = builtIns?.active(id)?.version }
         for directory in folders {
             let info = try directory.resourceValues(forKeys: keys)
             guard info.isSymbolicLink != true else { throw LibraryError("Unexpected plugin symlink") }
             guard info.isDirectory == true else { continue }
-            let plugin = try InstalledPlugin(directory: directory, overrides: settings["packages"] as? Object ?? [:], bundledManifests: bundledManifests)
+            let plugin = try InstalledPlugin(directory: directory, overrides: settings["packages"] as? Object ?? [:],
+                                             bundledManifests: bundledManifests, rendererVersions: rendererVersions)
             guard ids.insert(plugin.id).inserted else { throw LibraryError("Duplicate plugin: " + plugin.id) }
             remaining.append(plugin)
         }
@@ -160,18 +184,18 @@ final class PluginLibrary {
                 "directory": plugin.directory.path, "priority": plugin.priority,
                 "packageDependencies": plugin.adapter["packageDependencies"] ?? Object(),
                 "availableActions": ["build": false, "authorizeNode": false, "delete": !BuiltInPackages.ids.contains(plugin.id),
-                    "export": sourceArchive(for: plugin) != nil],
+                    "export": builtIns?.active(plugin.id) != nil || sourceArchive(for: plugin) != nil,
+                    "update": builtIns?.active(plugin.id) != nil],
                 "node": ["running": false, "authorized": false]]
             if let issue = plugin.dependencyError { row["validationError"] = issue }
             if let override = (settings["packages"] as? Object)?[plugin.id] as? Object {
                 row["priorityOverride"] = override["priorityOverride"]
                 row["approvedNodeSource"] = override["approvedNodeSource"]
             }
-            // First-party window effects are compiled into Packpier at app build time, so they
-            // are always current; there is no separate package build step in this loader.
             if BuiltInPackages.ids.contains(plugin.id), plugin.adapter["entrypoints"] is Object {
                 row["activeBuild"] = ["kind": "bundled", "version": plugin.manifest["version"] ?? ""]
                 row["buildDisposition"] = "current"
+                row["exportFileName"] = plugin.id + "-" + (plugin.manifest["version"] as? String ?? "plugin") + ".zip"
             }
             return row
         }
@@ -179,7 +203,7 @@ final class PluginLibrary {
                 "enabled": enabled, "status": ["kind": enabled ? "checkingHost" : "disabled"]]
     }
 
-    // A window needs only the ordered identifiers of active, compiled-in effects.
+    // Report the enabled packages without exposing renderer contents over stdio.
     func windowEffects() throws -> Object {
         let state = try config("app-state.json")
         guard state["enabled"] as? Bool == true else { return ["packages": [], "enabled": false] }
@@ -202,7 +226,12 @@ final class PluginLibrary {
         let packages: [[String: Any]] = plan.ids.map { id in
             let directory = data.appendingPathComponent(Self.fingerprint(id))
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            return ["id": id, "dataDirectory": directory.path]
+            var item: Object = ["id": id, "dataDirectory": directory.path]
+            if let artifact = builtIns?.rendererOverride(id) {
+                item["renderer"] = artifact.renderer
+                item["rendererVersion"] = artifact.version
+            }
+            return item
         }
         return (true, packages)
     }
@@ -304,10 +333,10 @@ final class PluginLibrary {
         try finishPendingRemoval()
     }
 
-    // Imported packages remain data. Only effects compiled into the application can run.
+    // Local imports remain separate from the authenticated built-in update channel.
     func installArchive(_ source: URL) throws {
         let archive = try LocalPackage(source: source)
-        guard !BuiltInPackages.ids.contains(archive.name) else { throw LibraryError("内置插件由 Packpier 更新。") }
+        guard !BuiltInPackages.ids.contains(archive.name) else { throw LibraryError("请在插件详情中更新内置插件。") }
         let installed = try plugins(settings: config("package-settings.json"))
         if let old = installed.first(where: { $0.id == archive.name }) {
             guard old.manifest["version"] as? String == archive.version else { throw LibraryError("已安装其他版本。") }
@@ -332,9 +361,25 @@ final class PluginLibrary {
     func exportArchive(id: String, to destination: URL) throws {
         guard destination.pathExtension.lowercased() == "zip",
               !destination.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root.resolvingSymlinksInPath().standardizedFileURL.path + "/"),
-              let plugin = try plugins(settings: config("package-settings.json")).first(where: { $0.id == id }),
-              let archive = sourceArchive(for: plugin) else { throw LibraryError("没有可导出的源 ZIP。") }
-        try Data(contentsOf: archive, options: .mappedIfSafe).write(to: destination, options: .atomic)
+              let plugin = try plugins(settings: config("package-settings.json")).first(where: { $0.id == id }) else {
+            throw LibraryError("没有可导出的源 ZIP。")
+        }
+        if let artifact = builtIns?.active(id) {
+            try artifact.bytes.write(to: destination, options: .atomic)
+        } else if let archive = sourceArchive(for: plugin) {
+            try Data(contentsOf: archive, options: .mappedIfSafe).write(to: destination, options: .atomic)
+        } else { throw LibraryError("没有可导出的源 ZIP。") }
+    }
+
+    func updateBuiltIn(id: String, envelope: Data, archive: URL) throws {
+        guard let builtIns, try plugins(settings: config("package-settings.json")).contains(where: { $0.id == id }) else {
+            throw LibraryError("未知内置插件。")
+        }
+        try builtIns.install(id: id, envelope: envelope, archive: archive)
+    }
+
+    func rollbackBuiltIn(id: String, version: String) throws -> Bool {
+        try builtIns?.rollback(id: id, version: version) ?? false
     }
 
     func setEnabled(_ enabled: Bool, id: String?) throws {

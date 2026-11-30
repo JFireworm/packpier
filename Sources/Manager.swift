@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
     @Published private var restartTask: Task<Void, Never>?
     var isRestartingCodex: Bool { restartTask != nil }
     var canRestartCodex: Bool {
-        target == .codex && state.ready && state.enabled && !state.connected && !externalLoaderRunning &&
+        pluginPreviewRoot == nil && target == .codex && state.ready && state.enabled && !state.connected && !externalLoaderRunning &&
             !loaderConflict && state.status != "error" && !isRestartingCodex &&
             (restartMessage != nil || connection == CodexListener.Status.missing.rawValue)
     }
@@ -26,11 +26,16 @@ import UniformTypeIdentifiers
     @Published var authorization: Authorization?
     @Published var page = "插件市场"
     @Published var selectedPackageID: String?
+    let pluginUpdates = BuiltInPluginUpdates()
+    private var pluginUpdateFailures: [String: String] = [:]
+    private let pluginPreviewRoot = Bundle.main.object(forInfoDictionaryKey: "PackpierPluginUpdatePreview") as? Bool == true
+        ? FileManager.default.temporaryDirectory.appendingPathComponent("packpier-update-preview-" + UUID().uuidString)
+        : nil
     private let connectionLog: ConnectionLog
     private var lastHostReport = ""
 
-    init(connectionLog: ConnectionLog = ConnectionLog()) {
-        self.connectionLog = connectionLog
+    init(connectionLog: ConnectionLog? = nil) {
+        self.connectionLog = connectionLog ?? pluginPreviewRoot.map { ConnectionLog(library: $0) } ?? ConnectionLog()
     }
 
     private func record(_ message: String) {
@@ -40,7 +45,7 @@ import UniformTypeIdentifiers
     #if PACKPIER_INDEPENDENT
     private let codexStartup = CodexStartup()
     private func observeCodexStartup() {
-        guard !terminating, !isRestartingCodex, state.ready, state.enabled,
+        guard pluginPreviewRoot == nil, !terminating, !isRestartingCodex, state.ready, state.enabled,
               target == .codex, state.status != "loaderConflict" else {
             codexStartup.stop()
             return
@@ -125,7 +130,7 @@ import UniformTypeIdentifiers
             releaseWatchdog = nil
             if loader == nil {
                 #if PACKPIER_INDEPENDENT
-                let conflict = LoaderConflict.running()
+                let conflict = pluginPreviewRoot == nil && LoaderConflict.running()
                 if conflict {
                     if !waitingForOtherLoader { record("另一个加载器正在运行") }
                     connection = "另一个加载器正在运行"
@@ -215,8 +220,12 @@ import UniformTypeIdentifiers
             #if PACKPIER_INDEPENDENT
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: false)
-            let params: Fields = ["libraryDirectory": support.appendingPathComponent("Packpier/PluginLibrary").path,
-                                  "bundledPackagesDirectory": host.resources.appendingPathComponent("BundledPlugins").path]
+            let params: Fields = [
+                "libraryDirectory": (pluginPreviewRoot?.appendingPathComponent("PluginLibrary") ??
+                                     support.appendingPathComponent("Packpier/PluginLibrary")).path,
+                "bundledPackagesDirectory": host.resources.appendingPathComponent("BundledPlugins").path,
+                "skipWindowHost": pluginPreviewRoot != nil,
+            ]
             try startSession(executable: host.executable, params: params, environment: ProcessInfo.processInfo.environment)
             #else
             // An exiting GUI can disappear from NSWorkspace before its helper releases the state.
@@ -278,6 +287,7 @@ import UniformTypeIdentifiers
         codexStartup.stop()
         #endif
         loader = nil
+        pluginUpdates.stopAutomatic()
         for waiter in replies.values { waiter.resume(throwing:PackpierError.message("加载器连接已结束。")) }
         replies.removeAll()
         state = HostState()
@@ -287,13 +297,18 @@ import UniformTypeIdentifiers
         importInFlight = nil
         pending.removeAll()
         initializing = nil
-        if terminating { onStopped?(); return }
+        if terminating {
+            if let pluginPreviewRoot { try? FileManager.default.removeItem(at: pluginPreviewRoot) }
+            onStopped?()
+            return
+        }
         if !official.isEmpty { externalLoaderRunning = true; connection = "另一个加载器正在使用 Codex" }
         else if blockedByExternalLoader || LoaderConflict.running() { reconcile() }
         else { connection = "加载器已退出，可重新连接" }
     }
     func finish(_ callback: @escaping () -> Void) {
         terminating = true
+        pluginUpdates.stopAutomatic()
         restartTask?.cancel()
         #if PACKPIER_INDEPENDENT
         codexStartup.stop()
@@ -349,6 +364,17 @@ import UniformTypeIdentifiers
     }
     private func update(_ raw: Fields) {
         state = HostState(raw:raw)
+        let failures = raw["pluginUpdateFailures"] as? [String: String] ?? [:]
+        for (id, message) in failures where pluginUpdateFailures[id] != message {
+            pluginUpdates.restored(id: id, error: message)
+        }
+        pluginUpdateFailures = failures
+        if target == .codex, state.ready {
+            pluginUpdates.startAutomatic(packages: { [weak self] in self?.state.packages ?? [] }) { [weak self] candidate, file in
+                guard let self else { throw CancellationError() }
+                try await self.installBuiltInUpdate(candidate, file: file)
+            }
+        }
         if !isRestartingCodex && (state.connected || !state.enabled) { restartMessage = nil }
         let detail = (raw["status"] as? Fields)?["message"] as? String ?? ""
         let hostReport = "Loader responded · window=\(state.status) \(detail)"
@@ -412,6 +438,15 @@ import UniformTypeIdentifiers
             do { replies[try loader.request(method,params)] = waiter }
             catch { waiter.resume(throwing:error) }
         }
+    }
+
+    func installBuiltInUpdate(_ candidate: BuiltInPluginUpdates.Candidate, file: URL) async throws {
+        let raw = try await rpc("updateBuiltInPackage", [
+            "packageID": candidate.entry.id,
+            "sourcePath": file.path,
+            "signedFeed": candidate.envelope.base64EncodedString(),
+        ])
+        update(raw)
     }
 
     func movePackage(_ id: String, to target: String, after: Bool) async {

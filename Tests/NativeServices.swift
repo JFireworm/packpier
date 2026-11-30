@@ -79,7 +79,7 @@ import SQLite3
                   (snap["threadProjects"] as? JSONObject)?["codex:thread:local:assigned"] as? String == "a",
                   "Pin with an assignment and no database title was omitted")
         let missing = rows.first(where: { $0["id"] as? String == "missing" })
-        try check(missing?["pending"] as? Bool == true && missing?["projectId"] is NSNull,
+        try check(missing?["pending"] as? Bool == true && missing?["projectId"] == nil,
                   "Pin with no database row or assignment must remain pending")
         try check(!FileManager.default.fileExists(atPath: preferences.path), "Snapshot wrote the preference file")
         try check(snap["language"] as? String == "ja", "Language was not read from app-state.json")
@@ -135,6 +135,119 @@ import SQLite3
         try check(try Data(contentsOf: preferences) == before, "Rejected edit wrote settings")
         try check(try [catalog, legacy].map { try Data(contentsOf: $0) } == inputs, "A Codex database changed")
         try check(PrismService.language("auto", preferred: ["fr", "zh_Hant_HK"]) == "zh-TW", "System language mismatch")
+    }
+
+    static func testPrismIdentities(_ home: URL) async throws {
+        let root = home.appendingPathComponent("identity-fixture")
+        let data = home.appendingPathComponent("scoped-prism")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("sqlite"), withIntermediateDirectories: true)
+        let owner = "99e4f35d89fe17497bad9c0dcd1348f150687989bad92ef4a0b1a55f892e25bf"
+        let cloudHost = "chatgpt:workspace:user-a"
+        let remoteHost = "ssh:workstation"
+        let state = root.appendingPathComponent(".codex-global-state.json")
+        let catalog = root.appendingPathComponent("sqlite/codex.db")
+        let legacy = root.appendingPathComponent("state_5.sqlite")
+        try database(catalog, sql: """
+            CREATE TABLE local_thread_catalog(host_id,thread_id,display_title,cwd,project_id,missing_candidate,
+              PRIMARY KEY(host_id,thread_id));
+            CREATE TABLE local_thread_catalog_hosts(host_id,host_kind);
+            INSERT INTO local_thread_catalog_hosts VALUES ('\(cloudHost)','chatgpt'),('chatgpt:other:user-b','chatgpt');
+            INSERT INTO local_thread_catalog VALUES
+              ('local','same','Local','/roots/secondary/',NULL,0),
+              ('\(remoteHost)','same','Remote','/remote/shared','dupe',0),
+              ('local','ambiguous','Ambiguous','/roots/shared',NULL,0),
+              ('local','projectless','Projectless','/roots/secondary','native-a',0),
+              ('local','workspace','Workspace','/roots/secondary','native-a',0),
+              ('local','recent','Recent','/roots/secondary/',NULL,0),
+              ('local','subdirectory','Subdirectory','/roots/secondary/child',NULL,0),
+              ('local','order-only','Old order entry','/elsewhere',NULL,0),
+              ('\(cloudHost)','cloud','Cloud','',NULL,0),
+              ('chatgpt:other:user-b','foreign','Other account','',NULL,0);
+            """)
+        try database(legacy, sql: """
+            CREATE TABLE projects(id,name,position);
+            CREATE TABLE project_roots(project_id,position,path);
+            CREATE TABLE thread_sections(id,name);
+            CREATE TABLE threads(id,name,cwd,archived,project_id,thread_section_id,section_position);
+            INSERT INTO projects VALUES ('native-a','Native mirror',1);
+            INSERT INTO project_roots VALUES ('native-a',0,'/roots/secondary');
+            INSERT INTO thread_sections VALUES ('sql-section','Migrated');
+            INSERT INTO threads VALUES ('sql-thread','SQL member','/unrelated',0,'native-a','sql-section',0);
+            """)
+        var global: JSONObject = [
+            "electron-renderer-content-owner": owner,
+            "electron-owner-atoms:" + owner: [
+                "app-server-pinned-thread-order-v1": ["same", "ambiguous", "projectless", "workspace"],
+                "unified-sidebar-pinned-order-v1": ["chatgpt:conversation:cloud", "codex:thread:local:same",
+                                                     "codex:thread:local:order-only"],
+                "thread-workspace-state-v1:workspace": [
+                    "project": ["projectId": "legacy-a"],
+                    "projectMembership": ["projectId": "dupe", "projectKind": "local"]
+                ],
+                "chatgpt-sidebar-state-v2": [
+                    "workspace": [
+                        "projects": [["id": "dupe", "name": "Cloud project"]],
+                        "pinnedConversations": [["conversation": ["id": "cloud", "title": "Cloud", "projectId": "dupe"]]]
+                    ],
+                    "other": ["pinnedConversations": [["conversation": ["id": "foreign", "title": "Private"]]]]
+                ],
+                "sidebar-custom-sections-v3": ["workspace": [
+                    "appServerMigratedHostIds": ["local"],
+                    "sections": [[
+                        "id": "json-section", "name": "Section", "hostSectionIds": ["local": "sql-section"],
+                        "itemKeys": ["codex:thread:ssh%3Aworkstation:same", "codex:thread:local:stale",
+                                     "chatgpt:conversation:cloud"]
+                    ]]
+                ]]
+            ],
+            "local-projects": [
+                "legacy-a": ["name": "Local", "rootPaths": ["/roots/primary", "/roots/shared"]],
+                "dupe": ["name": "Same raw ID", "rootPaths": ["/roots/shared"]]
+            ],
+            "remote-projects": [["id": "dupe", "label": "Remote", "hostId": remoteHost, "remotePath": "/remote/shared"]],
+            "app-server-project-id-by-legacy-project-id-by-host": [
+                "local:" + root.path: ["legacy-a": "native-a"],
+                "ssh:another-host:/remote": ["dupe": "native-a"]
+            ],
+            "projectless-thread-ids": ["projectless", "workspace"],
+            "thread-project-assignments": ["workspace": ["projectId": "legacy-a", "projectKind": "local"]],
+            "sidebar-project-thread-orders": ["legacy-a": ["threadIds": ["order-only", "projectless"]]]
+        ]
+        try writeJSONObject(global, to: state)
+        let prism = PrismService(codexRoot: root, dataDirectory: data)
+        let remote = "codex:thread:ssh%3Aworkstation:same"
+        let cloud = "chatgpt:conversation:cloud"
+        let local = "codex:thread:local:"
+        let visible = [local + "recent", local + "subdirectory", local + "order-only", "chatgpt:conversation:foreign"]
+        let result = try await prism.snapshot(visible: visible)
+        let locations = result["threadProjects"] as? JSONObject ?? [:]
+        try check(locations[local + "same"] as? String == "legacy-a" && locations[local + "recent"] as? String == "legacy-a",
+                  "Secondary SQL roots or normalized visible-row lookup failed")
+        try check(locations[remote] as? String == "remote:ssh%3Aworkstation:dupe" &&
+                  locations[cloud] as? String == "chatgpt:project:dupe", "Project IDs crossed host or cloud namespaces")
+        try check(locations[local + "projectless"] is NSNull && locations[local + "workspace"] as? String == "dupe",
+                  "Projectless markers must veto stale hints and retain valid explicit membership")
+        try check([local + "subdirectory", local + "order-only", local + "ambiguous", "chatgpt:conversation:foreign"]
+                    .allSatisfy { locations[$0] == nil }, "Ambiguous, stale or foreign references became memberships")
+        let sections = result["customSections"] as? [JSONObject] ?? []
+        try check(sections.count == 1 && sections[0]["threadKeys"] as? [String] == [remote, cloud, local + "sql-thread"],
+                  "Server section alias or mixed member identity was lost")
+        let pins = result["threads"] as? [JSONObject] ?? []
+        try check(pins.count == 5 && pins.first?["kind"] as? String == "chatgpt",
+                  "Unified order should rank only currently pinned local and ChatGPT members")
+        for key in [remote, cloud, local + "recent"] {
+            _ = try await prism.update(account: owner,
+                                       operation: ["type": "color", "key": key, "value": "#4287F5"])
+        }
+        try await rejected {
+            _ = try await prism.update(account: owner,
+                                       operation: ["type": "color", "key": "chatgpt:conversation:foreign", "value": "#4287F5"])
+        }
+        let prefs = try readJSONObject(data.appendingPathComponent("preferences-" + owner + ".json"))
+        try check((prefs["colors"] as? [String: String])?.count == 3, "Keys collided during preference write")
+        global["electron-renderer-content-owner"] = "missing"
+        try writeJSONObject(global, to: state)
+        try await rejected { _ = try await prism.snapshot() }
     }
 
     static func testImages(_ home: URL) async throws {
@@ -203,6 +316,7 @@ import SQLite3
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         try await testPrism(root)
+        try await testPrismIdentities(root)
         try await testImages(root)
         try await testProvider()
         print("PASS native Prism snapshots and edits, favorite transfers and provider lookup (isolated fixtures)")

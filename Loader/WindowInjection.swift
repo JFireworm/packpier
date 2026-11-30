@@ -2,10 +2,17 @@ import Foundation
 
 /// One page's connection and mounted state. Updates are serialized by WindowHost.
 final class WindowInjection {
+    struct Renderer: Equatable {
+        let version: String
+        let code: String
+    }
+
     let page: CDPPage
     let owner = UUID().uuidString
     private var bindingAdded = false
     private var applied: [String]?
+    private var appliedRenderers: [String: Renderer] = [:]
+    private var registered: [String: Renderer] = [:]
     private(set) var mounted: [String] = []
     private(set) var errors: [String: String] = [:]
     var connected: Bool { applied != nil }
@@ -16,7 +23,8 @@ final class WindowInjection {
         "globalThis.__PACKPIER__?.hostOwner === '\(owner)'"
     }
 
-    func apply(bundle: String, version: String, packages: [String], log: (String) -> Void) async throws {
+    func apply(bundle: String, version: String, packages: [String], renderers: [String: Renderer] = [:],
+               log: (String) -> Void) async throws {
         var stage = ""
         var started = ProcessInfo.processInfo.systemUptime
         func elapsed() -> String {
@@ -35,7 +43,7 @@ final class WindowInjection {
                 """, timeout: 6) as? JSONObject
             let installedVersion = current?["version"] as? String
             let owned = current?["owned"] as? Bool == true && installedVersion == version
-            if owned, applied == packages { return }
+            if owned, applied == packages, appliedRenderers == renderers { return }
             log("probe ok \(elapsed()) oldVersion=\(installedVersion ?? "none")")
             if !owned, current?["exists"] as? Bool == true {
                 try begin("closeOld")
@@ -57,6 +65,7 @@ final class WindowInjection {
                 log("addBinding ok \(elapsed())")
             }
             if !owned {
+                registered.removeAll()
                 try begin("bundle")
                 let loaded = try await page.evaluate("""
                     (() => {
@@ -70,6 +79,27 @@ final class WindowInjection {
                 guard jsonInt(loaded) == 1 else { throw WireError.message("Packpier runtime did not load") }
                 log("bundle ok \(elapsed())")
             }
+            var registrationErrors: [String: String] = [:]
+            for id in packages where renderers[id] != registered[id] {
+                try begin("renderer")
+                do {
+                    let reset = "globalThis.__PACKPIER__.setRenderer((\(jsonLiteral(["id": id]))).id, null)"
+                    let code = renderers[id]?.code ?? reset
+                    _ = try await page.evaluate("""
+                        (() => {
+                          if (!(\(ownsRuntime))) throw new Error('Packpier runtime replaced');
+                          \(code)
+                          return 1;
+                        })()
+                        """)
+                    registered[id] = renderers[id]
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    registrationErrors[id] = error.localizedDescription
+                    log("renderer \(id) failed \(elapsed()) \(error.localizedDescription)")
+                }
+            }
             try begin("apply")
             let state: JSONObject = ["enabled": true, "packages": packages.map { ["id": $0] }, "disabledPackageIDs": []]
             let result = try await page.evaluate("""
@@ -81,11 +111,13 @@ final class WindowInjection {
             let errors = result["errors"] as? [String: String] ?? [:]
             if let error = errors["runtime"] { throw WireError.message(error) }
             self.mounted = mounted
-            self.errors = errors
+            self.errors = errors.merging(registrationErrors) { first, _ in first }
             applied = packages
+            appliedRenderers = renderers
             log("apply ok \(elapsed())")
         } catch {
             applied = nil
+            appliedRenderers.removeAll()
             mounted = []
             errors = [:]
             if error is CancellationError { throw error }

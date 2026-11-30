@@ -61,6 +61,13 @@ final class LocalPackage: Identifiable {
     }
     deinit { try? FileManager.default.removeItem(at: staging) }
 
+    func readRootFile(_ name: String, limit: Int) throws -> Data {
+        guard manifestMember == "package.json", memberNames.filter({ $0 == name }).count == 1 else {
+            throw PackpierError.message("更新包缺少有效的渲染入口。")
+        }
+        return try Self.unzip(["-p", url.path, name], limit: limit)
+    }
+
     /// Copy member bytes into a new private directory. Archive symlinks, permissions and
     /// absolute paths are never materialized by an archive extractor.
     func copyNodeSources(to destination: URL) throws {

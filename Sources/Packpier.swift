@@ -7,6 +7,7 @@ import ServiceManagement
     var openMainWindow: (() -> Void)?
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard let domain = Bundle.main.bundleIdentifier,
+              Bundle.main.object(forInfoDictionaryKey:"PackpierPluginUpdatePreview") as? Bool != true,
               Bundle.main.object(forInfoDictionaryKey:"PackpierWeChatTestMode") as? Bool != true else { return }
         let service = SMAppService.mainApp
         let location = Bundle.main.bundleURL
@@ -121,7 +122,7 @@ struct Dashboard: View {
                         if m.page == "插件市场" {
                             marketplace
                         } else if m.page == "设置与更新" {
-                            SettingsPage(appearance:$appearance,language:$language,revealLog:m.revealLog)
+                            SettingsPage(appearance:$appearance,language:$language,pluginUpdates:m.pluginUpdates,revealLog:m.revealLog)
                         } else {
                             AboutPage()
                         }
@@ -237,7 +238,7 @@ struct Dashboard: View {
                 HStack { Spacer(); actions }
             }
         }.zIndex(1)
-        MarketplacePage(m:m,drag:drag,target:m.target,showConnection:{ connectionInfo = true })
+        MarketplacePage(m:m,pluginUpdates:m.pluginUpdates,drag:drag,target:m.target,showConnection:{ connectionInfo = true })
     }
     func importSheet(_ file:LocalPackage) -> some View {
         let existing = m.state.packages.first(where: { $0.id == file.name })

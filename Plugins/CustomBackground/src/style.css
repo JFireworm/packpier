@@ -226,7 +226,7 @@
 /* Codex 26.1117.41037 renders the thread header fade with this Tailwind utility. */
 :root[data-packpier-cbgp-theme]
   [data-app-shell-main-surface="default"]
-  [aria-hidden="true"][class~="pointer-events-none"][class*="bg-[image:var(--app-shell-content-fade,"],
+  [aria-hidden="true"][class~="pointer-events-none"][class*="bg-[image:var(--app-shell-content-fade,"]:not([class*="overlappingThreadFade-"] *),
 :root[data-packpier-cbgp-theme]
   [data-app-shell-main-surface="default"]
   [class~="pointer-events-none"][class~="w-[anchor-size(width)]"][class*="_background_"],
@@ -244,36 +244,28 @@
   background-color: transparent !important;
 }
 
-/* 会话页将输入框后的保护层拆为 footer 下的实体底板和独立渐变。
-   用语义属性和渐变起点定位，不依赖 CSS 模块的类名格式。
-   只清除不可交互的装饰层，输入框和提示条继续使用各自的材质。 */
-:root[data-packpier-cbgp-theme]
-  [data-app-shell-main-surface="default"]
-  [data-thread-scroll-footer="true"]
-  > [aria-hidden="true"][class~="pointer-events-none"][class~="bg-surface"] {
-  background-color: transparent !important;
+/* Keep the native footer geometry. The surface hides scrolling text, and
+   the fade replaces the bright original where the wallpaper is visible. */
+:root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"] {
+  --ct-cbgp-footer-surface: color-mix(in srgb, var(--color-surface, Canvas) 91%, var(--color-text, CanvasText));
 }
 
-:root[data-packpier-cbgp-theme]
-  [data-app-shell-main-surface="default"]
-  [aria-hidden="true"][class~="pointer-events-none"][class~="from-surface"] {
-  background-image: none !important;
+/* Different Codex layouts paint the protection on the wrapper or on
+   decoration children. Never mask the timeline or the actual controls. */
+:root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
+  [data-app-action-timeline-scroll] > .absolute.pointer-events-none:has(> [data-thread-scroll-footer="true"])::after,
+:root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
+  [data-thread-scroll-footer="true"] > [aria-hidden="true"].pointer-events-none.bg-surface,
+:root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
+  [data-thread-footer-background] [aria-hidden="true"].bg-surface {
+  background-color: var(--ct-cbgp-footer-surface) !important;
 }
 
-/* Codex 26.1117.41037 draws the composer fill and fade on this wrapper's pseudo-elements.
-   If the host changes its markup, the selector stops matching and keeps the native paint. */
-:root[data-packpier-cbgp-theme]
-  [data-app-shell-main-surface="default"] [data-app-action-timeline-scroll]
-  > [class~="absolute"][class~="pointer-events-none"]:has(> [data-thread-scroll-footer="true"])::before,
-:root[data-packpier-cbgp-theme]
-  [data-app-shell-main-surface="default"] [data-app-action-timeline-scroll]
-  > [class~="absolute"][class~="pointer-events-none"]:has(> [data-thread-scroll-footer="true"])::after {
-  background: none !important;
-}
-
-/* 裁剪滚动内容，标题栏和输入区保留各自的布局及交互。 */
-:root[data-packpier-cbgp-theme] [data-packpier-cbgp-transcript-clip] {
-  clip-path: var(--ct-cbgp-transcript-clip);
+:root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
+  [data-app-action-timeline-scroll] > .absolute.pointer-events-none:has(> [data-thread-scroll-footer="true"])::before,
+:root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
+  [data-app-action-timeline-scroll] [aria-hidden="true"].pointer-events-none.from-surface {
+  background-image: linear-gradient(to top, var(--ct-cbgp-footer-surface), transparent) !important;
 }
 
 /* 控件磨砂与背景磨砂使用不同标记。这里只覆盖 Codex 的面板/柔和控件

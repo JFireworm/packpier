@@ -68,10 +68,18 @@ import SwiftUI
         guard registrations == 1 else { throw PackpierError.message("Upgrade replaced the existing login item preference") }
 
         let updates = AppUpdates(bundle:.main,defaults:prefs)
+        let plugins = BuiltInPluginUpdates(defaults: prefs)
+        guard plugins.automatic else { throw PackpierError.message("Built-in plugin updates should default to on") }
         guard updates.automatic else { throw PackpierError.message("Automatic updates should default to on") }
         updates.setAutomatic(false)
+        guard plugins.automatic else { throw PackpierError.message("App update opt-out changed plugin updates") }
+        plugins.setAutomatic(false)
+        guard !BuiltInPluginUpdates(defaults: prefs).automatic else {
+            throw PackpierError.message("Built-in plugin update opt-out lost")
+        }
         guard !AppUpdates(bundle:.main,defaults:prefs).automatic else { throw PackpierError.message("Automatic updates opt-out lost") }
         updates.setAutomatic(true)
+        guard !plugins.automatic else { throw PackpierError.message("App update opt-in changed plugin updates") }
         let next = AppUpdates(bundle:.main,defaults:prefs)
         next.check()
         guard next.automatic, !next.configured, AppUpdates.homepage.absoluteString == "https://github.com/JFireworm/packpier", !next.notice.isEmpty else {

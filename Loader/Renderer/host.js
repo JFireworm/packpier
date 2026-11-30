@@ -1,10 +1,10 @@
 // Packpier window runtime. Runs inside each injectable Codex page.
-// The Node host provides __packpierRpc; this module never talks to CDP directly.
+// The native window host provides __packpierRpc.
 import { createWindowEffects } from "./index.js";
 
 import { backgroundTitle, registerBackgroundNavigation } from "./background-settings-nav.js";
 
-const VERSION = "packpier-window-8";
+const VERSION = "packpier-window-10";
 
 const pending = new Map();
 const listeners = new Map();
@@ -83,7 +83,12 @@ const settingsSections = (() => {
       [data-packpier-background-nav] { display:flex; align-items:center; gap:8px; width:100%; padding:6px 8px; border:0; border-radius:7px; color:inherit; background:transparent; text-align:start; font:inherit; font-size:14px; cursor:pointer; }
       [data-packpier-background-nav]:hover, [data-packpier-background-nav][aria-current] { background:color-mix(in srgb, currentColor 9%, transparent); }
       [data-packpier-background-nav]:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
-      [data-packpier-show-background] > :not([data-packpier-background-pane]) { display:none !important; }
+      [data-settings-panel][data-packpier-show-background] > :not([data-packpier-background-pane]) { display:none !important; }
+      nav[data-packpier-background-active] [data-packpier-background-suppressed],
+      nav[data-packpier-background-active] [data-packpier-background-suppressed]::before { background-color:transparent !important; }
+      nav[data-packpier-background-active] [data-packpier-background-suppressed]:hover:not(:disabled):not([aria-disabled="true"]) {
+        background-color:var(--color-background-secondary-ghost-hover, color-mix(in srgb, currentColor 9%, transparent)) !important;
+      }
       [data-packpier-background-pane] { flex:1; min-height:0; min-width:0; overflow:auto; }
       [data-packpier-settings-overlay] { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; }
       [data-packpier-settings-overlay][hidden] { display: none; }
@@ -149,6 +154,7 @@ const effects = createWindowEffects({ prismService, backgroundService, settingsS
 
 globalThis.__PACKPIER__ = {
   version: VERSION,
+  setRenderer: effects.setRenderer,
   apply(state) {
     try {
       return effects.apply(state);

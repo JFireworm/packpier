@@ -1,14 +1,10 @@
 // First-party effects for a host document. The host provides each plugin's services.
-import { activate as sign } from "../../Resources/BundledPlugins/p-sign/index.js";
-import signStyle from "../../Resources/BundledPlugins/p-sign/style.css";
-import { activate as prism } from "../../Plugins/Prism/renderer.js";
-import { activate as background } from "../../Plugins/CustomBackground/src/index.js";
-import backgroundStyle from "../../Plugins/CustomBackground/src/style.css";
+import { pSign, prismEffect, customBackground } from "./built-in-entry.js";
 
-const effects = new Map([
-  ["p-sign", { activate: sign, css: signStyle }],
-  ["prism", { activate: prism }],
-  ["custom-background", { activate: background, css: backgroundStyle }],
+const bundled = new Map([
+  ["p-sign", pSign],
+  ["prism", prismEffect],
+  ["custom-background", customBackground],
 ]);
 
 // Inspect selectors so comments and CSS strings in Codex's own sheets are untouched.
@@ -24,8 +20,8 @@ export function createWindowEffects({ prismService, backgroundService, settingsS
     if (usesLegacySelectors(style.sheet?.cssRules)) style.remove();
   }
   const mounted = [];
-  function mount(id) {
-    const effect = effects.get(id);
+  const installed = new Map();
+  function mount(id, effect) {
     for (const orphan of document.querySelectorAll('style[data-packpier-style="' + id + '"]')) orphan.remove();
     const root = document.createElement("div");
     root.dataset.packpierPlugin = id;
@@ -60,30 +56,59 @@ export function createWindowEffects({ prismService, backgroundService, settingsS
     while (mounted.length > count) dispose(mounted.pop().cleanups);
   }
   return {
+    setRenderer(id, effect) {
+      if (!bundled.has(id)) throw new Error("Unknown built-in plugin");
+      if (effect === null) {
+        installed.delete(id);
+        return;
+      }
+      if (typeof effect?.activate !== "function" ||
+          (effect.css !== undefined && typeof effect.css !== "string")) {
+        throw new Error("Invalid built-in renderer");
+      }
+      installed.set(id, effect);
+    },
     apply({ enabled, packages, disabledPackageIDs = [] }) {
       const disabled = new Set(disabledPackageIDs);
-      const wanted = enabled ? packages.filter(({ id }) => effects.has(id) && !disabled.has(id)) : [];
+      const wanted = enabled ? packages.filter(({ id }) => bundled.has(id) && !disabled.has(id)) : [];
+      const effectFor = id => installed.get(id) ?? bundled.get(id);
+      const errors = {};
+      function add(id, index = mounted.length) {
+        const effect = effectFor(id);
+        try { mounted.splice(index, 0, { id, effect, cleanups: mount(id, effect) }); }
+        catch (error) { errors[id] = String(error.message ?? error); }
+      }
+      if (wanted.length === mounted.length && wanted.every(({ id }, index) => id === mounted[index].id)) {
+        for (const { id } of wanted) {
+          const index = mounted.findIndex(item => item.id === id);
+          if (mounted[index].effect === effectFor(id)) continue;
+          const [previous] = mounted.splice(index, 1);
+          dispose(previous.cleanups);
+          add(id, index);
+          if (errors[id]) {
+            try { mounted.splice(index, 0, { ...previous, cleanups: mount(id, previous.effect) }); }
+            catch (error) { console.error("Packpier could not restore the previous plugin", error); }
+          }
+        }
+        return { mounted: mounted.map(item => item.id), errors };
+      }
       // P-Sign provides shortcuts and can join or leave an existing set of effects.
       // Preserve the other effects and open settings panes when only its switch changes.
       const signIndex = mounted.findIndex(item => item.id === "p-sign");
       const nextSign = wanted.findIndex(item => item.id === "p-sign");
       if (signIndex >= 0 && nextSign < 0) dispose(mounted.splice(signIndex, 1)[0].cleanups);
       if (signIndex < 0 && nextSign >= 0 && mounted.length > 0 && mounted.length + 1 === wanted.length &&
-          wanted.filter(item => item.id !== "p-sign").every((item, index) => item.id === mounted[index].id)) {
-        const errors = {};
-        try { mounted.splice(nextSign, 0, { id: "p-sign", cleanups: mount("p-sign") }); }
-        catch (error) { errors["p-sign"] = String(error.message ?? error); }
+          wanted.filter(item => item.id !== "p-sign").every((item, index) => item.id === mounted[index].id &&
+            effectFor(item.id) === mounted[index].effect)) {
+        add("p-sign", nextSign);
         return { mounted: mounted.map(item => item.id), errors };
       }
       let keep = 0;
-      while (keep < wanted.length && keep < mounted.length && wanted[keep].id === mounted[keep].id)
+      while (keep < wanted.length && keep < mounted.length && wanted[keep].id === mounted[keep].id &&
+          effectFor(wanted[keep].id) === mounted[keep].effect)
         keep++;
       trim(keep);
-      const errors = {};
-      for (const { id } of wanted.slice(keep)) {
-        try { mounted.push({ id, cleanups: mount(id) }); }
-        catch (error) { errors[id] = String(error.message ?? error); }
-      }
+      for (const { id } of wanted.slice(keep)) add(id);
       return { mounted: mounted.map(item => item.id), errors };
     },
     close() { trim(0); },

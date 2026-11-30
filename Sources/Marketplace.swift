@@ -118,6 +118,7 @@ struct MarketStatus: View {
 
 struct MarketplacePage: View {
     @ObservedObject var m: Manager
+    @ObservedObject var pluginUpdates: BuiltInPluginUpdates
     @ObservedObject var drag: PackageDrag
     let target: PackageTarget
     let showConnection: () -> Void
@@ -226,6 +227,9 @@ struct MarketplacePage: View {
                     MarketIcon(id:item.id,symbol:item.symbol,size:16)
                     Text(verbatim:item.title(code)).font(.callout.weight(.medium)).lineLimit(2)
                     Spacer(minLength:1)
+                    if let p = item.installed, pluginUpdates.available(p) {
+                        Text("可更新").font(.caption2).foregroundStyle(Color.accentColor).fixedSize()
+                    }
                     MarketStatus(health:status,compact:true)
                 }.padding(.horizontal,5).frame(maxWidth:.infinity,minHeight:36,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -272,6 +276,10 @@ struct MarketplacePage: View {
                     .accessibilityIdentifier("market.removePlugin")
                 }
             }
+            if let p = item.installed, p.actions["update"] as? Bool == true {
+                BuiltInPluginUpdateControls(
+                    package: p, title: item.title(code), manager: m, updates: pluginUpdates, language: code)
+            }
             if !item.summary(code).isEmpty { Text(verbatim:item.summary(code)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
             PackageExample(id:item.id, title:item.title(code)).id(item.id)
             Divider()
@@ -311,9 +319,9 @@ struct MarketplacePage: View {
         } else {
             Button(PPText.get(p.hasBuild ? "重新编译" : "编译")){ m.send("buildPackage",["packageID":p.id]) }.disabled(!p.canBuild || m.state.building(p.id))
         }
-        Button { m.chooseExport(p) } label: {
-            Label(LocalizedStringKey(m.exportingID == p.id ? "正在导出…" : "导出 ZIP"),systemImage:"square.and.arrow.up")
-        }.disabled(!m.canExport(p))
+        if p.actions["update"] as? Bool != true {
+            PluginExportButton(package: p, manager: m)
+        }
         Button { NSWorkspace.shared.open(URL(fileURLWithPath:p.directory,isDirectory:true)) } label: { Image(systemName:"folder") }
             .help("打开插件包目录").accessibilityLabel(Text("打开插件包目录")).disabled(p.directory.isEmpty)
         if status == .fault { Button("打开日志文件位置",action:m.revealLog) }

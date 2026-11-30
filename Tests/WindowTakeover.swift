@@ -39,7 +39,7 @@ import Foundation
             """)
         let host = WindowInjection(page: page)
         var logs: [String] = []
-        try await host.apply(bundle: bundle, version: "packpier-window-8", packages: ["p-sign", "prism"]) {
+        try await host.apply(bundle: bundle, version: "packpier-window-10", packages: ["p-sign", "prism"]) {
             logs.append($0)
         }
         precondition(logs.map { $0.split(separator: " ").first! } == ["probe", "closeOld", "addBinding", "bundle", "apply"])
@@ -49,7 +49,7 @@ import Foundation
         var rendered = false
         for _ in 0..<40 {
             let ready = try await page.evaluate("""
-                __PACKPIER__.version === 'packpier-window-8' && oldClosed === 1
+                __PACKPIER__.version === 'packpier-window-10' && oldClosed === 1
                 && document.querySelectorAll('.packpier-p-sign').length === 1
                 && !document.querySelector('#legacy-psign')
                 && getComputedStyle(document.querySelector('.packpier-p-sign')).transform === 'none'
@@ -59,13 +59,36 @@ import Foundation
             try await Task.sleep(for: .milliseconds(50))
         }
         precondition(rendered, "Takeover did not restore Prism color")
+        _ = try await page.evaluate("globalThis.signBeforePluginUpdate = document.querySelector('.packpier-p-sign'); 1")
+        let replacement = WindowInjection.Renderer(version: "1.0.0", code: """
+            __PACKPIER__.setRenderer("prism",{activate({root}) { root.dataset.updatedPrism = "true"; }});
+            """)
+        try await host.apply(bundle: bundle, version: "packpier-window-10", packages: ["p-sign", "prism"],
+                             renderers: ["prism": replacement]) { _ in }
+        let updated = try await page.evaluate("""
+            document.querySelector('.packpier-p-sign') === signBeforePluginUpdate &&
+            document.querySelectorAll('[data-packpier-plugin="prism"]').length === 1 &&
+            !!document.querySelector('[data-updated-prism]')
+            """)
+        precondition(jsonBool(updated) == true)
+        let invalid = WindowInjection.Renderer(version: "1.0.1", code: """
+            __PACKPIER__.setRenderer("prism",{activate() { throw new Error("fixture mount failure"); }});
+            """)
+        try await host.apply(bundle: bundle, version: "packpier-window-10", packages: ["p-sign", "prism"],
+                             renderers: ["prism": invalid]) { _ in }
+        precondition(host.errors["prism"] == "fixture mount failure" && host.mounted == ["p-sign", "prism"])
+        let restored = try await page.evaluate("""
+            document.querySelector('.packpier-p-sign') === signBeforePluginUpdate &&
+            !!document.querySelector('[data-updated-prism]')
+            """)
+        precondition(jsonBool(restored) == true)
         try await host.close()
         let cleaned = try await page.evaluate("""
             !globalThis.__PACKPIER__ && !document.querySelector('.packpier-p-sign,[data-prism-accent],style[data-packpier-style]')
             """)
         precondition(jsonBool(cleaned) == true)
         do {
-            try await host.apply(bundle: "throw new Error('fixture bundle failure')", version: "packpier-window-8",
+            try await host.apply(bundle: "throw new Error('fixture bundle failure')", version: "packpier-window-10",
                                  packages: ["prism"]) { _ in }
             preconditionFailure("Expected bundle stage error")
         } catch {
@@ -73,6 +96,6 @@ import Foundation
                          error.localizedDescription.contains("fixture bundle failure"))
         }
         precondition(!host.connected && host.mounted.isEmpty)
-        print("PASS window-5 → window-8, orphan style after close failure, one root, Prism color, teardown, staged error detail")
+        print("PASS window-5 → window-10, Prism color and isolated renderer swap, mount rollback, teardown, staged error detail")
     }
 }

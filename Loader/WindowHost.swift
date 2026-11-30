@@ -10,6 +10,7 @@ final class WindowHost {
         var mounted: [String] = []
         var errors: [String: String] = [:]
         var windows: [String: [String]] = [:]
+        var rejectedVersions: [String: String] = [:]
     }
 
     private final class Session {
@@ -34,7 +35,7 @@ final class WindowHost {
     private var background: BackgroundService?
     private let provider = BackgroundProvider()
     private var bundle: String?
-    private let bundleVersion = "packpier-window-8"
+    private let bundleVersion = "packpier-window-10"
     private var polling: Task<Void, Never>?
     private var stopped = false
     private var failures: [String: String] = [:]
@@ -184,6 +185,13 @@ final class WindowHost {
         for session in removed.values { session.page.close() }
 
         let packageIDs = planned.compactMap { jsonString($0["id"]) }
+        var renderers: [String: WindowInjection.Renderer] = [:]
+        for item in planned {
+            if let id = jsonString(item["id"]), let version = jsonString(item["rendererVersion"]),
+               let code = jsonString(item["renderer"]) {
+                renderers[id] = WindowInjection.Renderer(version: version, code: code)
+            }
+        }
         for target in targets where failures[target.id] == nil {
             guard mayInject() else { return }
             let session: Session
@@ -215,7 +223,8 @@ final class WindowHost {
                 }
             }
             do {
-                try await session.injection.apply(bundle: bundleCode, version: bundleVersion, packages: packageIDs) {
+                try await session.injection.apply(bundle: bundleCode, version: bundleVersion, packages: packageIDs,
+                                                  renderers: renderers) {
                     self.log("\(target.id) " + $0)
                 }
             } catch is CancellationError {
@@ -225,7 +234,7 @@ final class WindowHost {
             }
         }
         guard mayInject() else { return }
-        publish(planned: packageIDs, active: active)
+        publish(planned: packageIDs, renderers: renderers, active: active)
     }
 
     private func mayInject() -> Bool {
@@ -242,20 +251,23 @@ final class WindowHost {
         return live
     }
 
-    private func publish(planned: [String], active: [String: Session]) {
+    private func publish(planned: [String], renderers: [String: WindowInjection.Renderer], active: [String: Session]) {
         var mounted: Set<String> = []
         var windows: [String: [String]] = [:]
         var errors = serviceErrors
+        var rejected: [String: String] = [:]
         for session in active.values where session.injection.connected && !session.page.isClosed {
             let injection = session.injection
             windows[session.targetID] = injection.mounted
             mounted.formUnion(injection.mounted)
             for (id, message) in injection.errors where errors[id] == nil { errors[id] = message }
+            for id in injection.errors.keys { rejected[id] = renderers[id]?.version }
         }
         let detail = failures.keys.sorted().compactMap { failures[$0] }.first
         let kind = detail != nil ? "error" : (windows.isEmpty ? "waitingForPage" : "connected")
         set(Report(kind: kind, message: detail ?? (windows.isEmpty ? "等待 Codex 页面" : ""),
-                   mounted: planned.filter { mounted.contains($0) }, errors: errors, windows: windows))
+                   mounted: planned.filter { mounted.contains($0) }, errors: errors, windows: windows,
+                   rejectedVersions: rejected))
     }
 
     private func reconcileServices(_ planned: [[String: Any]]) {
@@ -266,10 +278,11 @@ final class WindowHost {
         prismDirectory = directory
         lock.unlock()
         if previous != directory {
-            prism = directory.map {
-                PrismService(codexRoot: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex"),
-                             dataDirectory: URL(fileURLWithPath: $0))
-            }
+            let environment = ProcessInfo.processInfo.environment
+            let configured = environment["PACKPIER_CODEX_HOME"] ?? environment["CODEX_HOME"]
+            let root = configured.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex", isDirectory: true)
+            prism = directory.map { PrismService(codexRoot: root, dataDirectory: URL(fileURLWithPath: $0)) }
         }
         if !planned.contains(where: { jsonString($0["id"]) == "custom-background" }) {
             background = nil
@@ -302,14 +315,15 @@ final class WindowHost {
             guard let prism else { throw WireError.message("Prism 数据目录尚未就绪") }
             switch method {
             case "snapshot":
-                return try await prism.snapshot()
+                return try await prism.snapshot(visible: jsonStringList(parameters["visibleThreadKeys"]) ?? [])
             case "update":
                 guard let account = parameters["account"] as? String,
                       let operation = jsonObject(parameters["operation"]) else {
                     throw WireError.message("无效的侧栏设置")
                 }
                 let origin = parameters["origin"] ?? NSNull()
-                let result = try await prism.update(account: account, operation: operation)
+                let result = try await prism.update(account: account, operation: operation,
+                                                    visible: jsonStringList(parameters["visibleThreadKeys"]) ?? [])
                 await broadcastEvent("prism", "changed", ["origin": origin])
                 return result
             default:
@@ -373,6 +387,7 @@ final class WindowHost {
         lock.lock()
         let changed = next.kind != report.kind || next.mounted != report.mounted
             || next.errors != report.errors || next.windows != report.windows || next.message != report.message
+            || next.rejectedVersions != report.rejectedVersions
         guard !stopped else { lock.unlock(); return }
         report = next
         let callback = onChange
@@ -384,7 +399,8 @@ final class WindowHost {
         guard lhs.count == rhs.count else { return false }
         for (a, b) in zip(lhs, rhs) {
             guard jsonString(a["id"]) == jsonString(b["id"]),
-                  jsonString(a["dataDirectory"]) == jsonString(b["dataDirectory"]) else { return false }
+                  jsonString(a["dataDirectory"]) == jsonString(b["dataDirectory"]),
+                  jsonString(a["rendererVersion"]) == jsonString(b["rendererVersion"]) else { return false }
         }
         return true
     }

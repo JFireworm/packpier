@@ -294,3 +294,21 @@
 "正在连接 Codex 窗口…" = "Connecting to the Codex window…";
 "Codex 已重新打开，连接端口尚未就绪。" = "Codex reopened, but its connection port did not become ready.";
 "重试" = "Retry";
+
+"内置插件更新" = "Built-in plugin updates";
+"自动更新内置插件" = "Automatically update built-in plugins";
+"按插件下载和安装兼容的新版本。Packpier 软件更新单独检查。" = "Download and install compatible plugin updates individually. Packpier app updates are checked separately.";
+"检查插件更新" = "Check for plugin updates";
+"可更新" = "Update available";
+"正在检查插件更新…" = "Checking for plugin updates…";
+"正在更新插件…" = "Updating plugin…";
+"插件已是最新版本。" = "This plugin is up to date.";
+"已更新到 %@" = "Updated to %@";
+"更新到 %@" = "Update to %@";
+"只下载这个插件的 ZIP" = "Downloads only this plugin’s ZIP";
+"此插件版本需要新版 Packpier。" = "This plugin version requires a newer Packpier.";
+"前往设置与更新" = "Open Settings & Updates";
+"更新说明" = "Release notes";
+"插件更新服务器返回 HTTP %d。" = "The plugin update server returned HTTP %d.";
+"插件更新清单签名无效。" = "The plugin update feed signature is invalid.";
+"插件更新后无法加载，已恢复上一版本。%@" = "The plugin failed to load. The previous version was restored.%@";
