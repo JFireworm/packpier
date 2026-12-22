@@ -64,7 +64,7 @@ struct PrismCatalog {
     private let projectless: Set<String>
 
     init(root: URL) throws {
-        let state = try readJSONObject(root.appendingPathComponent(".codex-global-state.json"))
+        let state = try Self.readSidebarState(root: root)
         let ownerPrefix = "electron-owner-atoms:"
         let owners = state.keys.filter { $0.hasPrefix(ownerPrefix) }
         let selected = (state["electron-renderer-content-owner"] as? String).map { ownerPrefix + $0 }

@@ -22,6 +22,55 @@ import SQLite3
               sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw WireError.message("Invalid fixture database") }
     }
 
+    static func testPrismSQLiteState(_ home: URL) async throws {
+        let root = home.appendingPathComponent("sqlite-state")
+        let data = root.appendingPathComponent("prefs")
+        let file = root.appendingPathComponent(".codex-global-state.sqlite")
+        let json = root.appendingPathComponent(".codex-global-state.json")
+        let client = "client-new-thread:pending"
+        let real = "codex:thread:local:actual"
+        try writeJSONObject(["electron-renderer-content-owner": "a", "electron-owner-atoms:a":
+            ["client-thread-bindings-v1": [client: "stale"]]], to: json)
+        try database(root.appendingPathComponent("state_5.sqlite"), sql: """
+            CREATE TABLE threads(id TEXT PRIMARY KEY, title TEXT, archived INTEGER);
+            INSERT INTO threads VALUES('actual','Project chat',0);
+            """)
+        try database(file, sql: """
+            CREATE TABLE settings(scope TEXT, key TEXT, value TEXT, PRIMARY KEY(scope,key)) WITHOUT ROWID;
+            INSERT INTO settings VALUES
+              ('global','electron-renderer-content-owner','"a"'),
+              ('electron-owner-atoms:b','client-thread-bindings-v1','{"client-new-thread:pending":"other"}'),
+              ('electron-owner-atoms:a','client-thread-bindings-v1','{}'),
+              ('electron-owner-atoms:a','unrelated','not JSON'),
+              ('global','local-projects','{"beak":{"id":"beak","name":"beak","rootPaths":["/beak"]}}'),
+              ('global','thread-project-assignments','{"actual":{"projectId":"beak"}}');
+            """)
+        let service = PrismService(codexRoot: root, dataDirectory: data)
+        let initial = try await service.snapshot()
+        try check((initial["clientBindings"] as? JSONObject)?.isEmpty == true, "Used stale JSON binding")
+        try database(file, sql: """
+            UPDATE settings SET value='{"client-new-thread:pending":"actual"}'
+            WHERE scope='electron-owner-atoms:a' AND key='client-thread-bindings-v1';
+            """)
+        let bytes = try Data(contentsOf: file)
+        let current = try await service.snapshot(visible: ["codex:thread:local:" + client])
+        try check((current["clientBindings"] as? JSONObject)?[client] as? String == "actual" &&
+                  (current["threadProjects"] as? JSONObject)?[real] as? String == "beak", "Missing live binding")
+        let edit: JSONObject = ["type": "color", "key": real, "value": "#5588AA"]
+        _ = try await service.update(account: "a", operation: edit)
+        try FileManager.default.removeItem(at: json)
+        let again = try await PrismService(codexRoot: root, dataDirectory: data).snapshot()
+        let colors = (again["preferences"] as? JSONObject)?["colors"] as? [String: String]
+        try check(colors == [real: "#5588AA"], "Color did not persist under the real ID")
+        try check(try Data(contentsOf: file) == bytes, "Codex settings changed")
+        try database(file, sql: "UPDATE settings SET value='\"b\"' WHERE key='electron-renderer-content-owner'")
+        try await rejected { _ = try await service.update(account: "a", operation: edit) }
+        let switched = try await service.snapshot()
+        try check((switched["clientBindings"] as? JSONObject)?[client] as? String == "other", "Mixed accounts")
+        try database(file, sql: "DELETE FROM settings WHERE key='electron-renderer-content-owner'")
+        try await rejected { _ = try await service.snapshot() }
+    }
+
     static func testPrism(_ home: URL) async throws {
         let root = home.appendingPathComponent("codex")
         let data = home.appendingPathComponent("library/node-data/2f4e9f248cb97922")
@@ -316,6 +365,7 @@ import SQLite3
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         try await testPrism(root)
+        try await testPrismSQLiteState(root)
         try await testPrismIdentities(root)
         try await testImages(root)
         try await testProvider()
