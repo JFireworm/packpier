@@ -139,13 +139,27 @@ existing_conflict = any(
     if int(uid) == os.getuid() and command.startswith("/")
     and not Path(command.split()[0]).name in {"bash", "zsh", "sh"}
 )
+with tempfile.TemporaryDirectory(prefix="packpier-safe-") as tmp:
+    library = Path(tmp) / "library"
+    params = {"libraryDirectory": str(library), "bundledPackagesDirectory": str(app / "Resources/BundledPlugins")}
+    with subprocess.Popen([helper], env=dict(os.environ, PACKPIER_SAFE_MODE="1"),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        try:
+            pending = bytearray()
+            for idx, method in enumerate(("initialize", "reloadPackages", "retryWindowHost")):
+                state = reply_to(child, pending, {"id": idx, "method": method, "params": params})
+                assert state["status"]["kind"] == "disabled" and not state["windowEffects"]["mounted"]
+                assert len(state["packages"]) == 3
+        finally:
+            child.stdin.close()
+            child.wait(timeout=5)
+    print("PASS safe mode permits management without mounting window plugins")
 for enabled in (False, True):
     with tempfile.TemporaryDirectory(prefix="packpier-packaged-") as tmp:
         run_case(tmp, enabled, existing_conflict)
 with tempfile.TemporaryDirectory(prefix="packpier-conflict-") as tmp:
-    fixture = Path(tmp) / "packpier-codex-loader"
-    shutil.copy("/bin/sleep", fixture)
-    with subprocess.Popen([fixture, "30"]) as blocker:
+    # A real second loader waits for initialize on stdin without opening any library or window.
+    with subprocess.Popen([helper], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as blocker:
         try:
             run_case(tmp, True, existing_conflict, blocker)
         finally:

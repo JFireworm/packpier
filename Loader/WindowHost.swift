@@ -37,10 +37,16 @@ final class WindowHost {
     private var bundle: String?
     private let bundleVersion = "packpier-window-10"
     private var polling: Task<Void, Never>?
+    private var cadence = WindowPolling()
     private var stopped = false
     private var failures: [String: String] = [:]
     private var retryRequested = false
     private var serviceErrors: [String: String] = [:]
+    private let embeddedBundle: String?
+
+    init(embeddedBundle: String? = nil) {
+        self.embeddedBundle = embeddedBundle
+    }
 
     var status: Report {
         lock.lock()
@@ -59,11 +65,14 @@ final class WindowHost {
         stopped = false
         lock.unlock()
 
-        guard let resources = Self.locateResources() else {
+        if let embeddedBundle {
+            bundle = embeddedBundle
+        } else if let resources = Self.locateResources() {
+            bundle = try? String(contentsOf: resources.bundle, encoding: .utf8)
+        } else {
             set(Report(kind: "waitingForHost", message: "缺少窗口宿主资源"))
             return false
         }
-        bundle = try? String(contentsOf: resources.bundle, encoding: .utf8)
         guard bundle != nil else {
             set(Report(kind: "waitingForHost", message: "无法读取窗口渲染包"))
             return false
@@ -76,6 +85,7 @@ final class WindowHost {
         lock.lock()
         if enabled != self.enabled || !Self.samePackages(packages, self.packages) {
             retryRequested = true
+            cadence.wake()
         }
         self.enabled = enabled
         self.packages = packages
@@ -85,12 +95,14 @@ final class WindowHost {
     func retry() {
         lock.lock()
         retryRequested = true
+        cadence.wake()
         lock.unlock()
     }
 
     func shutdown() {
         lock.lock()
         stopped = true
+        cadence.wake()
         let task = polling
         polling = nil
         let live = Array(sessions.values)
@@ -120,9 +132,13 @@ final class WindowHost {
         defer { lock.unlock() }
         guard polling == nil, !stopped else { return }
         polling = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.tick()
-                try? await Task.sleep(for: .seconds(2))
+            while !Task.isCancelled, let self {
+                await self.tick()
+                let pause = self.lock.withLock { () -> Task<Void, Never>? in
+                    guard !self.stopped, !self.retryRequested else { return nil }
+                    return self.cadence.pause(healthy: self.report.kind == "connected" && self.report.errors.isEmpty)
+                }
+                await pause?.value
             }
         }
     }
@@ -224,7 +240,7 @@ final class WindowHost {
             }
             do {
                 try await session.injection.apply(bundle: bundleCode, version: bundleVersion, packages: packageIDs,
-                                                  renderers: renderers) {
+                                                  renderers: renderers, forceProbe: retry) {
                     self.log("\(target.id) " + $0)
                 }
             } catch is CancellationError {

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 source Scripts/build-target.sh
 app="$out/Packpier.app"
 if [[ "${1:-}" == "--wechat-test" ]]; then app="$out/Packpier WeChat Test.app"; fi
-sparkle="${SPARKLE_FRAMEWORK_PATH:-$PWD/build/Dependencies/Sparkle.framework}"
+sparkle="${SPARKLE_FRAMEWORK_PATH:-$PWD/build/Dependencies/Sparkle-$(<Scripts/sparkle.version)/Sparkle.framework}"
 test -f "$sparkle/Sparkle" || { echo "Missing Sparkle.framework" >&2; exit 1; }
 /usr/bin/lipo "$sparkle/Sparkle" -verify_arch "$arch"
 if [[ "${1:-}" == "--independent" ]]; then app="$out/Packpier Independent.app"; fi
@@ -20,6 +20,7 @@ npm run --prefix "$renderer_stage" build:host
 loader="$PWD/$out/packpier-loader"
 mkdir -p "$app/Contents/Helpers" "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 xcrun swiftc -target "$swift_target" -D PACKPIER_INDEPENDENT -swift-version 5 -O -parse-as-library -module-cache-path "$out/ModuleCache" -import-objc-header Sources/UpdateBridge.h -F "$(dirname "$sparkle")" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks Sources/*.swift Plugins/WeChatCeladon/Sources/WeChatCeladon/*.swift -o "$app/Contents/MacOS/Packpier"
+rm -rf "$app/Contents/Frameworks/Sparkle.framework"
 /usr/bin/ditto "$sparkle" "$app/Contents/Frameworks/Sparkle.framework"
 /usr/bin/ditto "$loader" "$app/Contents/Helpers/packpier-codex-loader"
 # ditto merges directories. Also remove retired runtime files when rebuilding an older app.

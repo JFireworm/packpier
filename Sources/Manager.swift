@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
     @Published private var restartTask: Task<Void, Never>?
     var isRestartingCodex: Bool { restartTask != nil }
     var canRestartCodex: Bool {
-        pluginPreviewRoot == nil && target == .codex && state.ready && state.enabled && !state.connected && !externalLoaderRunning &&
+        !safeMode && pluginPreviewRoot == nil && target == .codex && state.ready && state.enabled && !state.connected && !externalLoaderRunning &&
             !loaderConflict && state.status != "error" && !isRestartingCodex &&
             (restartMessage != nil || connection == CodexListener.Status.missing.rawValue)
     }
@@ -28,6 +28,7 @@ import UniformTypeIdentifiers
     @Published var selectedPackageID: String?
     let pluginUpdates = BuiltInPluginUpdates()
     private var pluginUpdateFailures: [String: String] = [:]
+    private let safeMode = ProcessInfo.processInfo.environment["PACKPIER_SAFE_MODE"] == "1"
     private let pluginPreviewRoot = Bundle.main.object(forInfoDictionaryKey: "PackpierPluginUpdatePreview") as? Bool == true
         ? FileManager.default.temporaryDirectory.appendingPathComponent("packpier-update-preview-" + UUID().uuidString)
         : nil
@@ -45,7 +46,7 @@ import UniformTypeIdentifiers
     #if PACKPIER_INDEPENDENT
     private let codexStartup = CodexStartup()
     private func observeCodexStartup() {
-        guard pluginPreviewRoot == nil, !terminating, !isRestartingCodex, state.ready, state.enabled,
+        guard !safeMode, pluginPreviewRoot == nil, !terminating, !isRestartingCodex, state.ready, state.enabled,
               target == .codex, state.status != "loaderConflict" else {
             codexStartup.stop()
             return
@@ -398,7 +399,7 @@ import UniformTypeIdentifiers
                      "restartRequired":"当前 Codex 未开启插件连接端口，需要重启 Codex。","launchingCodex":"正在连接 Codex","error":"接管窗口失败",
                      "loaderConflict":"另一个加载器正在运行",
                      "nodeMissing":"内置运行环境缺失，请重新安装 Packpier。"]
-        connection = texts[state.status] ?? "等待加载器状态"
+        connection = safeMode ? "安全模式，插件已暂停。正常启动后恢复。" : texts[state.status] ?? "等待加载器状态"
         #if PACKPIER_INDEPENDENT
         observeCodexStartup()
         #endif

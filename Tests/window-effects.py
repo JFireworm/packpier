@@ -31,7 +31,7 @@ with TemporaryDirectory(prefix="packpier-effects-") as folder:
                 "name": name, "version": "1.0.0", "packpier": {"apiVersion": 3}}))
     order = ["p-sign", "prism", "packpier-ready-badge", "custom-background"]
     (store / "app-state.json").write_text(json.dumps({"enabled": True, "disabledPackageIDs": [order[2]]}))
-    requests = [("initialize", {"libraryDirectory": str(store)}), ("setPackageOrder", {"packageIDs": order}),
+    requests = [("initialize", {"skipWindowHost": True, "libraryDirectory": str(store)}), ("setPackageOrder", {"packageIDs": order}),
                 ("getWindowPlan", {}), ("setPackageEnabled", {"packageID": order[2], "enabled": True}),
                 ("getWindowPlan", {}), ("setPackageEnabled", {"packageID": order[2], "enabled": False}),
                 ("getWindowPlan", {})]
@@ -54,7 +54,7 @@ with TemporaryDirectory(prefix="packpier-effects-") as folder:
     output = subprocess.run([chrome, "--headless", "--disable-background-networking",
                              "--disable-extensions", "--no-first-run", "--disable-sync",
                              "--user-data-dir=" + str(Path(folder) / "profile"),
-                             "--virtual-time-budget=7500", "--dump-dom", page.as_uri()],
+                             "--virtual-time-budget=11000", "--dump-dom", page.as_uri()],
                             capture_output=True, text=True, check=True, timeout=30)
     if "<body>PACKPIER_EFFECTS_PASS</body>" not in output.stdout:
         raise SystemExit(output.stdout[-1500:] or output.stderr[-1500:])

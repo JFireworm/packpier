@@ -1,6 +1,14 @@
 import AppKit
 import Security
 
+enum CodexLaunch {
+    static let arguments = [
+        "--remote-debugging-address=127.0.0.1",
+        "--remote-debugging-port=9335",
+        "--remote-allow-origins=http://127.0.0.1:9335",
+    ]
+}
+
 /// Verify the identity of the running process, and that its only IPv4 listener
 /// on the expected port is on loopback. A bundle identifier alone is user supplied.
 enum CodexListener {

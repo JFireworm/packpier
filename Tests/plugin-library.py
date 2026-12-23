@@ -10,7 +10,7 @@ binary = root / "build/packpier-loader"
 
 
 def session(folder, *commands):
-    lines = [("initialize", {"libraryDirectory": str(folder)}), *commands]
+    lines = [("initialize", {"skipWindowHost": True, "libraryDirectory": str(folder)}), *commands]
     batch = "".join(json.dumps({"id": n, "method": name, "params": args}) + "\n"
                     for n, (name, args) in enumerate(lines))
     result = subprocess.run([binary], input=batch, capture_output=True, text=True,
@@ -154,7 +154,7 @@ if __name__ == "__main__":
         prefs.write_text(json.dumps({"enabled": False, "disabledPackageIDs": ["prism"]}))
         baseline = {p: p.read_bytes() for p in store.rglob("*.json")}
         request = {"id": 1, "method": "initialize", "params": {
-            "libraryDirectory": str(store), "bundledPackagesDirectory": str(bundles)}}
+            "skipWindowHost": True, "libraryDirectory": str(store), "bundledPackagesDirectory": str(bundles)}}
         raw = subprocess.run([binary], input=json.dumps(request) + "\n", text=True,
                              capture_output=True, timeout=8, check=True)
         state = next(msg["result"] for msg in map(json.loads, raw.stdout.splitlines()) if msg.get("id") == 1)
@@ -168,8 +168,9 @@ if __name__ == "__main__":
     upgrades = [
         (plugin, old, new, entry)
         for plugin, versions, new, entry in (
-            ("custom-background", ["1.3.18", "1.3.19", "1.3.20"], "1.3.21", "src/index.js"),
-            ("prism", ["0.1.11", "0.1.12", "0.1.13", "0.1.14"], "0.1.15", "renderer.js"),
+            ("custom-background", ["1.3.18", "1.3.19", "1.3.20", "1.3.21", "1.3.22", "1.3.23", "1.3.24", "1.3.25"], "1.3.26", "src/index.js"),
+            ("prism", ["0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "0.1.16", "0.1.17", "0.1.18", "0.1.19", "0.1.20"], "0.1.21", "renderer.js"),
+            ("p-sign", ["1.3.8"], "1.3.9", "index.js"),
         )
         for old in versions
     ]
@@ -212,7 +213,7 @@ if __name__ == "__main__":
             favorite.parent.mkdir(parents=True)
             favorite.write_bytes(b"fixture image")
             request = {"id": 1, "method": "initialize", "params": {
-                "libraryDirectory": str(store), "bundledPackagesDirectory": str(bundles)}}
+                "skipWindowHost": True, "libraryDirectory": str(store), "bundledPackagesDirectory": str(bundles)}}
             for _ in range(2):
                 raw = subprocess.run([contents / "Helpers/packpier-codex-loader"],
                                      input=json.dumps(request) + "\n", text=True, capture_output=True, timeout=8, check=True,

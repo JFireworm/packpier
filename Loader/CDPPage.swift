@@ -9,6 +9,8 @@ final class CDPPage {
     private var socket: URLSessionWebSocketTask?
     private let lock = NSLock()
     private var sequence = 0
+    private var generation = 0
+    var contextGeneration: Int { lock.withLock { generation } }
     private var pending: [Int: (Result<JSONObject, Error>) -> Void] = [:]
     private var closed = false
     private var closing = false
@@ -125,6 +127,10 @@ final class CDPPage {
                 return
             }
             resolve(id, .success(jsonObject(message["result"]) ?? [:]))
+            return
+        }
+        if jsonString(message["method"]) == "Runtime.executionContextsCleared" {
+            lock.withLock { generation &+= 1 }
             return
         }
         if jsonString(message["method"]) == "Runtime.bindingCalled",

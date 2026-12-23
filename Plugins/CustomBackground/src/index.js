@@ -145,7 +145,7 @@ function maskRGBTriplet(color) {
     .join(" ");
 }
 
-export function activate({ api, node, ui }) {
+export function activate({ api, node, ui, layout }) {
   const runtimeHost = document.documentElement;
   runtimeHost[RUNTIME_KEY]?.cleanup?.();
   runtimeHost[LEGACY_RUNTIME_KEY]?.cleanup?.();
@@ -225,7 +225,7 @@ export function activate({ api, node, ui }) {
   let currentLocal = null;
   let wallpaperNode = null;
   let windowFrostNode = null;
-  let windowFrostSurface = null;
+  let watchedSurfaces = new Set();
   let windowFrostObserver = null;
   let windowFrostClip = "";
   let signShuffle = null;
@@ -245,6 +245,7 @@ export function activate({ api, node, ui }) {
   let confirmDialogReturnFocusNode = null;
   let imageJobToken = 0;
   let domObserver = null;
+  let watchingWorkspace;
   let domSyncTimer = null;
 
   /* -------------------------------- 状态 -------------------------------- */
@@ -461,6 +462,7 @@ export function activate({ api, node, ui }) {
       ? Math.round(state.backgroundFrostStrength * BACKGROUND_FROST_MAX_BLUR_PX)
       : 0;
     node.style.setProperty("--ct-cbgp-background-frost-blur", `${blur}px`);
+    node.toggleAttribute("data-packpier-cbgp-image-blur", blur > 0 && state.kind !== TRANSPARENT_BACKGROUND_KIND);
     node.style.setProperty(
       "--ct-cbgp-background-frost-overscan",
       `${Math.ceil(blur * 1.5)}px`,
@@ -513,11 +515,25 @@ export function activate({ api, node, ui }) {
     return node;
   }
 
+  // The wallpaper is a direct child of body. Only the optional controls
+  // material needs to follow changes inside Codex's workspace.
+  function observeWorkspace(enabled) {
+    if (watchingWorkspace === enabled) return;
+    watchingWorkspace = enabled;
+    domObserver.disconnect();
+    domObserver.observe(document.body, enabled ? {
+      childList: true, subtree: true, attributes: true,
+      attributeFilter: ["data-app-shell-active-page", "data-app-shell-main-surface", "aria-hidden", "hidden", "inert"],
+    } : { childList: true });
+    domObserver.observe(runtimeHost, { attributes: true, attributeFilter: ["lang"] });
+  }
+
   function syncWindowFrost() {
     if (disposed || !wallpaperNode?.isConnected) return;
-    if (!state.frostEnabled || !runtimeHost.hasAttribute(THEME_MARKER)) {
+    observeWorkspace(state.frostEnabled && runtimeHost.hasAttribute(THEME_MARKER));
+    if (!watchingWorkspace) {
       windowFrostObserver?.disconnect();
-      windowFrostSurface = null;
+      watchedSurfaces.clear();
       if (windowFrostNode && !windowFrostNode.hidden) windowFrostNode.hidden = true;
       return;
     }
@@ -528,24 +544,31 @@ export function activate({ api, node, ui }) {
       windowFrostNode.setAttribute("aria-hidden", "true");
       wallpaperNode.after(windowFrostNode);
     }
-    const surface = getActivePageRoot().querySelector('[data-app-shell-main-surface="default"]');
-    if (surface !== windowFrostSurface) {
-      windowFrostObserver?.disconnect();
-      windowFrostSurface = surface;
-      if (surface) {
-        windowFrostObserver ??= new ResizeObserver(syncWindowFrost);
-        windowFrostObserver.observe(surface);
-      }
-    }
-    if (windowFrostNode.hidden !== !surface) windowFrostNode.hidden = !surface;
-    if (!surface) return;
+    const candidates = workspaceSurfaces();
+    windowFrostObserver ??= new ResizeObserver(syncWindowFrost);
+    for (const node of watchedSurfaces) if (!candidates.has(node)) windowFrostObserver.unobserve(node);
+    for (const node of candidates) if (!watchedSurfaces.has(node)) windowFrostObserver.observe(node);
+    watchedSurfaces = candidates;
+    const boxes = [...candidates].filter(node => layout ? layout.visible(node) : node.getClientRects().length)
+      .map(node => node.getBoundingClientRect());
+    // Intersecting panels cancel each other under evenodd. When the active
+    // workspace is ambiguous, drop the outer blur rather than cover the text.
+    const overlap = boxes.some((r, i) => boxes.slice(0, i).some(s =>
+      r.left < s.right && s.left < r.right && r.top < s.bottom && s.top < r.bottom));
+    const hide = boxes.length === 0 || overlap;
+    if (windowFrostNode.hidden !== hide) windowFrostNode.hidden = hide;
+    if (hide) return;
     // 一个独立的底层磨砂面覆盖侧栏、标题栏和外圈，中间工作区挖空。
     // 不把滤镜加在应用祖先上，避免再次截断输入框的 backdrop 采样。
     // 磨砂节点挂在 body，位于 Codex 缩放容器之外，直接使用视口坐标。
-    const { left, top, right, bottom } = surface.getBoundingClientRect();
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    const clip = `polygon(evenodd, 0px 0px, ${width}px 0px, ${width}px ${height}px, 0px ${height}px, 0px 0px, ${left}px ${top}px, ${right}px ${top}px, ${right}px ${bottom}px, ${left}px ${bottom}px, ${left}px ${top}px, 0px 0px)`;
+    const zoom = effectiveCSSZoom(windowFrostNode);
+    const width = window.innerWidth / zoom;
+    const height = window.innerHeight / zoom;
+    const holes = boxes.map(r => {
+      const [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom].map(n => n / zoom);
+      return `${left}px ${top}px, ${right}px ${top}px, ${right}px ${bottom}px, ${left}px ${bottom}px, ${left}px ${top}px, 0px 0px`;
+    });
+    const clip = `polygon(evenodd, 0px 0px, ${width}px 0px, ${width}px ${height}px, 0px ${height}px, 0px 0px, ${holes.join(", ")})`;
     // CSSOM 会把小数坐标舍入，不能用序列化后的样式与原始坐标比较。
     if (windowFrostClip !== clip) {
       windowFrostNode.style.clipPath = clip;
@@ -593,7 +616,7 @@ export function activate({ api, node, ui }) {
     wallpaperNode = null;
     windowFrostObserver?.disconnect();
     windowFrostObserver = null;
-    windowFrostSurface = null;
+    watchedSurfaces.clear();
     windowFrostNode?.remove();
     windowFrostNode = null;
     windowFrostClip = "";
@@ -855,8 +878,17 @@ export function activate({ api, node, ui }) {
     refreshSettingsPaneIfOpen();
   }
 
-  function getActivePageRoot() {
-    return document.querySelector('[data-app-shell-active-page="true"]') ?? document;
+  function workspaceSurfaces() {
+    const pages = document.querySelectorAll('[data-app-shell-active-page="true"]');
+    const surfaces = new Set();
+    for (const scope of pages.length ? pages : [document]) {
+      const selector = '[data-app-shell-main-surface="default"]';
+      const matches = scope.matches?.(selector) ? [scope] : scope.querySelectorAll(selector);
+      for (const node of matches.length ? matches : scope.querySelectorAll('main[class*="MainContentSurface"]')) {
+        if (!node.closest('[data-app-shell-active-page="false"],dialog,[role="dialog"]')) surfaces.add(node);
+      }
+    }
+    return surfaces;
   }
 
   function createStrokeIcon(paths, strokeWidth = "1.8") {
@@ -2030,23 +2062,25 @@ export function activate({ api, node, ui }) {
 
   function handleDOMMutations(records) {
     if (!wallpaperNode?.isConnected ||
-        (windowFrostNode && !windowFrostNode.isConnected)) {
+        (watchingWorkspace && windowFrostNode && !windowFrostNode.isConnected)) {
       scheduleDOMSync();
       return;
     }
+    if (!watchingWorkspace) return;
     for (const record of records) {
       if (record.type === "attributes") {
+        if (["aria-hidden", "hidden", "inert"].includes(record.attributeName) &&
+            ![...watchedSurfaces].some(node => record.target.contains(node))) continue;
         scheduleDOMSync();
         return;
       }
       // 流式文本、工具结果、菜单和侧栏列表更新都不会改变页面壳。
       // 只检查本次增删的子树，不因此重新扫描页面或读取布局。
-      for (const node of [...record.addedNodes, ...record.removedNodes]) {
-        if (node instanceof Element &&
-            (node.matches(PAGE_ANCHOR_SELECTOR) || node.querySelector(PAGE_ANCHOR_SELECTOR))) {
-          scheduleDOMSync();
-          return;
-        }
+      if (layout?.touchesShell ? layout.touchesShell(record, PAGE_ANCHOR_SELECTOR) :
+          [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element &&
+            (node.matches(PAGE_ANCHOR_SELECTOR) || node.querySelector(PAGE_ANCHOR_SELECTOR)))) {
+        scheduleDOMSync();
+        return;
       }
     }
   }
@@ -2091,13 +2125,6 @@ export function activate({ api, node, ui }) {
     console.warn("自定义背景原生设置入口不可用", error);
   }
   domObserver = new MutationObserver(handleDOMMutations);
-  domObserver.observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["data-app-shell-active-page"],
-  });
-  domObserver.observe(runtimeHost, { attributes: true, attributeFilter: ["lang"] });
 
   document.addEventListener("click", handleDocumentClick);
   document.addEventListener("keydown", handleKeyDown);

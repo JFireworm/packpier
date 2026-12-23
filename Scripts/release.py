@@ -13,7 +13,8 @@ SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 REPO = "https://github.com/JFireworm/packpier"
 CHANNEL = "app-updates-v2"
 ACCOUNT = "JMWFireworm.packpier"
-SPARKLE_BIN = ROOT / "build/Dependencies/bin"
+SPARKLE_VERSION = (ROOT / "Scripts/sparkle.version").read_text().strip()
+SPARKLE_BIN = ROOT / f"build/Dependencies/Sparkle-{SPARKLE_VERSION}/bin"
 
 
 def check_signer():

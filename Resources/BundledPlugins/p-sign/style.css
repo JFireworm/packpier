@@ -15,6 +15,28 @@
   z-index: 41;
 }
 .packpier-p-sign[hidden] { display: none; }
+.packpier-p-sign[data-packpier-dock="footer"] {
+  position: relative;
+  flex: 0 0 36px;
+  align-self: center;
+}
+.pp-weekly-usage {
+  position: relative; display: grid; place-items: center;
+  flex: 0 0 36px; height: 36px; align-self: center; border-radius: 50%;
+  color: light-dark(#34765d, #67c596);
+}
+.pp-weekly-usage[data-low] { color: light-dark(#c24639, #f68a80); }
+.pp-weekly-usage svg { width: 24px; height: 24px; pointer-events: none; }
+.pp-weekly-usage path { fill: light-dark(#686b71, #96979a); }
+.pp-weekly-usage:is(:hover,:focus-visible) { background: #8882; z-index: 42; }
+.pp-weekly-usage:is(:hover,:focus-visible)::after {
+  content: attr(aria-label); position: absolute; bottom: calc(100% + 6px);
+  inset-inline-end: -36px; width: max-content; max-width: 172px; padding: 6px 10px;
+  white-space: pre-line; pointer-events: none; text-align: center;
+  font: 12px/1.5 system-ui; border-radius: 10px; box-sizing: border-box;
+  color: light-dark(#202327, #f5f5f5); background: light-dark(#fff, #292a2c);
+  box-shadow: 0 2px 10px #0003;
+}
 .packpier-p-sign::before {
   content: "";
   width: 18px;
@@ -61,12 +83,17 @@
 .pp-sign-tools svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .pp-sign-tools button:is(:hover,:focus-visible) { color: light-dark(#1658a4,#aad4ff); background: light-dark(#dce7ed,#36475a); }
 .pp-sign-tools button[aria-disabled=true] { cursor: default; color: light-dark(#718089,#99a5ae); }
-.pp-sign-tools button:is(:hover,:focus-visible)::after {
-  content: attr(data-tip); pointer-events: none; position: absolute; left: calc(100% + 10px);
-  top: 50%; transform: translateY(-50%); white-space: nowrap; padding: 5px 9px;
+.pp-sign-tools .pp-sign-tip {
+  display: none; pointer-events: none; position: absolute; left: calc(100% + 10px);
+  top: 50%; transform: translateY(-50%); white-space: normal; padding: 5px 9px;
+  width: max-content; max-width: var(--pp-tip-width); box-sizing: border-box; overflow-wrap: anywhere;
   border-radius: 7px; border: 1px solid var(--pp-border); background: var(--pp-surface);
   color: light-dark(#202930,#ecf1f3); font: 12px/1.4 system-ui;
 }
 
 .pp-sign-tools.pp-sign-scroll { box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; }
-.pp-sign-tools.pp-sign-scroll button::after { display: none; }
+.pp-sign-tools button:is(:hover,:focus-visible) .pp-sign-tip { display: block; }
+.pp-sign-tray[data-tip-left] .pp-sign-tip {
+  right: calc(100% + 10px);
+  left: auto;
+}

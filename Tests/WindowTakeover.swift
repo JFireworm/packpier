@@ -2,6 +2,15 @@ import Foundation
 
 @main enum WindowTakeover {
     static func main() async throws {
+        var cadence = WindowPolling()
+        for expected in [2, 2, 5, 5] {
+            precondition(cadence.delay(healthy: true) == .seconds(expected))
+        }
+        precondition(cadence.delay(healthy: false) == .seconds(2))
+        let paused = cadence.pause(healthy: true)
+        cadence.wake()
+        precondition(paused.isCancelled && cadence.delay(healthy: true) == .seconds(2))
+        await paused.value
         let args = CommandLine.arguments
         guard let url = URL(string: args[1]), url.scheme == "ws", url.host == "127.0.0.1" else {
             throw WireError.message("Expected an isolated browser fixture")
@@ -59,6 +68,33 @@ import Foundation
             try await Task.sleep(for: .milliseconds(50))
         }
         precondition(rendered, "Takeover did not restore Prism color")
+        // A getter counts actual probes, including those with no log entry.
+        _ = try await page.evaluate("""
+            globalThis.probes = 0
+            const runtime = globalThis.__PACKPIER__
+            Object.defineProperty(globalThis, "__PACKPIER__", {
+              configurable: true, get() { probes++; return runtime }
+            })
+            1
+            """)
+        for _ in 0..<3 {
+            try await host.apply(bundle: bundle, version: "packpier-window-10", packages: ["p-sign", "prism"]) { _ in }
+        }
+        let idle = try await page.evaluate("probes")
+        precondition(jsonInt(idle) == 0)
+        try await host.apply(bundle: bundle, version: "packpier-window-10",
+                             packages: ["p-sign", "prism"], forceProbe: true) { _ in }
+        let retried = try await page.evaluate("""
+            Object.defineProperty(globalThis, "__PACKPIER__", { configurable:true, writable:true, value:runtime })
+            probes
+            """)
+        precondition((jsonInt(retried) ?? 0) > 0)
+        let blocked = WindowInjection.Renderer(version: "1.3.4", code: "globalThis.badSignRan = true;")
+        try await host.apply(bundle: bundle, version: "packpier-window-10", packages: ["p-sign", "prism"],
+                             renderers: ["p-sign": blocked]) { _ in }
+        let avoided = try await page.evaluate("!globalThis.badSignRan")
+        precondition(jsonBool(avoided) == true && host.errors["p-sign"]?.contains("1.3.4") == true)
+        precondition(host.mounted == ["p-sign", "prism"])
         _ = try await page.evaluate("globalThis.signBeforePluginUpdate = document.querySelector('.packpier-p-sign'); 1")
         let replacement = WindowInjection.Renderer(version: "1.0.0", code: """
             __PACKPIER__.setRenderer("prism",{activate({root}) { root.dataset.updatedPrism = "true"; }});
@@ -87,6 +123,24 @@ import Foundation
             !globalThis.__PACKPIER__ && !document.querySelector('.packpier-p-sign,[data-prism-accent],style[data-packpier-style]')
             """)
         precondition(jsonBool(cleaned) == true)
+        // Reload only the disposable fixture. A new document in the same
+        // socket must bypass the idle heartbeat without changing the plan.
+        try await host.apply(bundle: bundle, version: "packpier-window-10", packages: ["p-sign"]) { _ in }
+        let generation = page.contextGeneration
+        _ = try await page.send("Page.reload", [:])
+        for _ in 0..<80 {
+            try await Task.sleep(for: .milliseconds(50))
+            if page.contextGeneration != generation,
+               let ready = try? await page.evaluate("document.readyState === 'complete' && !globalThis.__PACKPIER__"),
+               jsonBool(ready) == true { break }
+        }
+        precondition(page.contextGeneration != generation)
+        var reloadStages: [String] = []
+        try await host.apply(bundle: bundle, version: "packpier-window-10", packages: ["p-sign"]) {
+            reloadStages.append($0)
+        }
+        precondition(reloadStages.contains { $0.hasPrefix("bundle ok") } && host.connected)
+        try await host.close()
         do {
             try await host.apply(bundle: "throw new Error('fixture bundle failure')", version: "packpier-window-10",
                                  packages: ["prism"]) { _ in }

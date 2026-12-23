@@ -80,6 +80,8 @@ var strings = {
   "\u65E0\u6548\u8D26\u6237\u6807\u8BC6": ["Invalid account ID", "\u7121\u6548\u7684\u5E33\u865F\u8B58\u5225\u78BC", "\u7121\u52B9\u306A\u30A2\u30AB\u30A6\u30F3\u30C8 ID \u3067\u3059", "\uC798\uBABB\uB41C \uACC4\uC815 ID\uC785\uB2C8\uB2E4"],
   "Prism service is unavailable": ["Enable the Prism Node backend to read project membership and save colors.", "\u8ACB\u555F\u7528 Prism \u7684 Node \u5F8C\u7AEF\u4EE5\u8B80\u53D6\u5C08\u6848\u6B78\u5C6C\u4E26\u5132\u5B58\u914D\u8272", "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u60C5\u5831\u306E\u53D6\u5F97\u3068\u914D\u8272\u306E\u4FDD\u5B58\u306B\u306F Prism \u306E Node \u30D0\u30C3\u30AF\u30A8\u30F3\u30C9\u304C\u5FC5\u8981\u3067\u3059", "\uD504\uB85C\uC81D\uD2B8 \uC815\uBCF4 \uD655\uC778\uACFC \uC0C9\uC0C1 \uC800\uC7A5\uC744 \uC704\uD574 Prism Node \uBC31\uC5D4\uB4DC\uB97C \uD65C\uC131\uD654\uD558\uC138\uC694"]
 };
+strings["聚合"] = ["Group", "聚合", "集約", "그룹"];
+strings["排序"] = ["Sort", "排序", "並べ替え", "정렬"];
 var columns = ["en", "zh-TW", "ja", "ko"];
 var language = resolveLanguage("auto", globalThis.navigator?.languages ?? []);
 var bindings = /* @__PURE__ */ new WeakMap();
@@ -208,9 +210,35 @@ function applyColorEdit(prefs, op) {
 }
 
 // native/sidebar.mjs
-function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, threadProjects = {}, threadColorModes = {}, getClientBindings, layoutRows, projectColor, chatColor }) {
+const sidebarRoot = "[data-sidebar-navigation-root]";
+const nativeSection = "[data-app-action-sidebar-section]";
+const blockedInput = '[inert],[aria-hidden="true"]';
+function visibleSidebarPart(node) {
+  if (node.closest("[hidden],[data-plugin-contextual-navigation],[data-sidebar-thread-drag-overlay]")) return false;
+  const box = node.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && box.left < innerWidth && box.right > 0 &&
+    box.top < innerHeight && box.bottom > 0 && getComputedStyle(node).visibility === "visible";
+}
+function mainSidebar(current) {
+  // The contextual plugin nav and the slide-out sidebar can coexist with the main sidebar.
+  let retained;
+  for (const root of document.querySelectorAll(sidebarRoot)) {
+    if (!visibleSidebarPart(root) || !Array.from(root.querySelectorAll(nativeSection)).some(section =>
+      section.closest(sidebarRoot) === root && section.getClientRects().length)) continue;
+    if (!root.closest(blockedInput)) return root;
+    // Modal dialogs block input to the painted app shell. Keep its decorations
+    // only if no other interactive sidebar has taken over.
+    if (root === current) retained = root;
+  }
+  return retained;
+}
+function collapsedSection(section) {
+  return section.getAttribute("data-app-action-sidebar-section-collapsed") === "true" ||
+    section.querySelector("[data-app-action-sidebar-section-toggle]")?.getAttribute("aria-expanded") === "false" ||
+    !!section.closest('[data-section][data-collapsed]:not([data-collapsed="false"]),details:not([open])');
+}
+function mountPrismSidebar({ sidebar, mode, palette, colors = {}, projectIds = {}, threadProjects = {}, threadColorModes = {}, getClientBindings, layoutRows, projectColor, chatColor }) {
   const key = "__prismNativeSidebarV1";
-  const sidebar = document.querySelector("[data-sidebar-navigation-root]");
   if (!sidebar) throw new Error("\u627E\u4E0D\u5230\u672C\u673A Codex \u4FA7\u680F\uFF0C\u672A\u5E94\u7528\u6837\u5F0F");
   if (!Array.isArray(palette) || palette.length !== 16 || !palette.every(isHex)) {
     throw new Error("Prism \u914D\u8272\u65E0\u6548");
@@ -220,6 +248,9 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
   const projectAttribute = "data-app-action-sidebar-project-id";
   const pinnedSection = '[data-app-action-sidebar-section][data-app-action-sidebar-section-heading="Pinned"]';
   const sidebarSection = "[data-app-action-sidebar-section]";
+  const projectRow = `[data-app-action-sidebar-project-row][${projectAttribute}]`;
+  const rowSelector = threadRow + "," + projectRow;
+  const structure = rowSelector + "," + nativeSection + ",[data-app-action-sidebar-section-toggle]";
   const selectedRows = /* @__PURE__ */ new Set();
   const selectedProjects = /* @__PURE__ */ new Set();
   const chatRows = /* @__PURE__ */ new Set();
@@ -260,7 +291,9 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
   }
   function ownRows(section, selector) {
     return section ? Array.from(section.querySelectorAll(selector)).filter(
-      (row) => row.closest("[data-app-action-sidebar-section]") === section && (row.getClientRects().length > 0 || row.hasAttribute("data-prism-native-filtered"))
+      (row) => row.closest(nativeSection) === section && row.closest(sidebarRoot) === sidebar &&
+        !row.closest("[data-sidebar-thread-drag-overlay],[data-plugin-contextual-navigation]") &&
+        (row.getClientRects().length > 0 || row.hasAttribute("data-prism-native-filtered"))
     ) : [];
   }
   function uniqueThreadRows(rows, bindings) {
@@ -277,24 +310,36 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
     return unique;
   }
   function getSections() {
-    const root = document.querySelector("[data-sidebar-navigation-root]");
-    const pins = root?.querySelectorAll(pinnedSection);
+    const sections = Array.from(sidebar.querySelectorAll(sidebarSection)).filter(section => {
+      const blocked = section.closest(blockedInput);
+      // Still exclude individually hidden sections inside a visible sidebar.
+      return section.closest(sidebarRoot) === sidebar && section.getClientRects().length &&
+        !section.closest("[hidden],[data-sidebar-thread-drag-overlay]") &&
+        (!blocked || blocked === sidebar || !sidebar.contains(blocked));
+    });
+    const pins = sections.filter(section => section.matches(pinnedSection));
     return {
       pins: pins?.length === 1 ? pins[0] : null,
-      sections: Array.from(root?.querySelectorAll(sidebarSection) ?? [])
+      sections
     };
+  }
+  function paintChat(row) {
+    row.toggleAttribute("data-prism-chat", true);
+    setAccent(row, chatColor(row));
+    chatRows.add(row);
   }
   function paint2() {
     const { pins, sections } = getSections();
     const bindings = getClientBindings?.();
-    const expanded = sections.filter(section => section.getAttribute("data-app-action-sidebar-section-collapsed") !== "true");
+    const expanded = sections.filter(section => !collapsedSection(section));
     const sidebarRows = expanded.flatMap(section => ownRows(section, threadRow));
-    const pinRows = uniqueThreadRows(ownRows(pins, threadRow).filter(
+    const pinRows = uniqueThreadRows(ownRows(expanded.includes(pins) ? pins : null, threadRow).filter(
       row => row.getAttribute("data-app-action-sidebar-thread-pinned") === "true" || row.hasAttribute(cloudRowAttribute)
     ), bindings);
     const desiredRows = mode === "smoke" ? pinRows.slice(0, 1) : pinRows;
     const layout = layoutRows?.(pinRows, pins, sidebarRows);
-    for (const existing of selectedRows) if (!desiredRows.includes(existing)) clearRow(existing);
+    const desired = new Set(desiredRows);
+    for (const existing of selectedRows) if (!desired.has(existing)) clearRow(existing);
     for (const [index, row] of desiredRows.entries()) {
       if (layout?.pending.has(row)) {
         if (selectedRows.has(row)) clearRow(row);
@@ -317,9 +362,10 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
       selectedRows.add(row);
     }
     const projectRows = mode === "smoke" ? [] : expanded.flatMap(
-      section => ownRows(section, `[data-app-action-sidebar-project-row][${projectAttribute}]`)
+      section => ownRows(section, projectRow)
     );
-    for (const row of selectedProjects) if (!projectRows.includes(row)) clearProject(row);
+    const currentProjects = new Set(projectRows);
+    for (const row of selectedProjects) if (!currentProjects.has(row)) clearProject(row);
     for (const row of projectRows) {
       const raw = row.getAttribute(projectAttribute);
       const id = Object.hasOwn(projectIds, raw) ? projectIds[raw] : raw;
@@ -331,11 +377,7 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
     if (chatColor && mode !== "smoke") {
       const visible = new Set(sidebarRows.filter(row => !selectedRows.has(row) && readThread(row, bindings).id));
       for (const row of chatRows) if (!visible.has(row)) clearChat(row);
-      for (const row of visible) {
-        row.toggleAttribute("data-prism-chat", true);
-        setAccent(row, chatColor(row));
-        chatRows.add(row);
-      }
+      for (const row of visible) paintChat(row);
     }
   }
   window[key]?.dispose();
@@ -387,12 +429,59 @@ function mountPrismSidebar({ mode, palette, colors = {}, projectIds = {}, thread
     }
   `;
   document.head.append(style);
-  const observer = new MutationObserver(schedule);
+  // Codex can replace a whole list item just to change its current/hover state.
+  // Reuse membership only for a one-for-one replacement under the same parent.
+  function replacementChat(node) {
+    if (node.nodeType !== 1) return null;
+    const row = node.matches('[role="listitem"]') && node.childElementCount === 1 &&
+      !node.matches(structure + "," + projectList + ",[data-sidebar-project-kind],[hidden],[inert],[aria-hidden=true]")
+      ? node.firstElementChild : node;
+    return row.matches(threadRow) && !row.matches(projectRow + "," + projectList + ",[hidden],[inert],[aria-hidden=true]") &&
+      !row.querySelector(structure) ? row : null;
+  }
+  function repaintReplacement(record) {
+    if (record.type !== "childList" || record.addedNodes.length !== 1 || record.removedNodes.length !== 1) return false;
+    const previous = replacementChat(record.removedNodes[0]);
+    if (!previous || previous.isConnected || !chatRows.has(previous)) return false;
+    const row = replacementChat(record.addedNodes[0]);
+    if (!row || !sidebar.contains(row) || row.closest(pinnedSection) ||
+        row.getAttribute("data-app-action-sidebar-thread-pinned") === "true") return false;
+    const identity = [threadAttribute, cloudRowAttribute, projectAttribute, "data-sidebar-project-kind",
+      "data-app-action-sidebar-thread-kind", "data-app-action-sidebar-thread-host-id", "data-app-action-sidebar-thread-pinned"];
+    if (identity.some(attr => previous.getAttribute(attr) !== row.getAttribute(attr))) return false;
+    clearChat(previous);
+    paintChat(row);
+    return true;
+  }
+  function needsLayout(record) {
+    // A status icon can be hidden and removed in the same React commit.
+    // Its removal is already represented by the parent's childList record.
+    if (record.attributeName === "aria-expanded" || !sidebar.contains(record.target)) return false;
+    const row = record.target.closest(rowSelector);
+    if (!row || !(chatRows.has(row) || selectedProjects.has(row) || selectedRows.has(row))) return true;
+    if (record.type === "attributes") {
+      // Row identity, host, membership or visibility changes can affect other rows.
+      return record.target === row || !["hidden", "aria-hidden", "inert"].includes(record.attributeName);
+    }
+    // Colors and ranks live on the row. Replacing its title, progress indicator
+    // or action buttons inherits them automatically, even in a pinned group.
+    for (const nodes of [record.addedNodes, record.removedNodes]) {
+      for (const node of nodes) {
+        if (node.nodeType === 1 && (node.matches(structure) || node.querySelector(structure))) return true;
+      }
+    }
+    return false;
+  }
+  const observer = new MutationObserver(records => {
+    if (records.some(r => r.attributeName === "aria-expanded" &&
+        r.target.matches("[data-app-action-sidebar-section-toggle]"))) refreshNow();
+    else if (records.some(record => needsLayout(record) && !repaintReplacement(record))) schedule();
+  });
   observer.observe(sidebar, {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: [sectionAttribute, threadAttribute, projectAttribute, cloudRowAttribute,
+    attributeFilter: [sectionAttribute, threadAttribute, projectAttribute, cloudRowAttribute, "data-sidebar-project-kind", "data-collapsed", "open", "aria-hidden", "inert", "aria-expanded",
       "data-app-action-sidebar-project-list-id", "data-app-action-sidebar-thread-kind",
       "data-app-action-sidebar-thread-host-id", "data-app-action-sidebar-thread-pinned", "data-app-action-sidebar-section-collapsed", "hidden"]
   });
@@ -560,9 +649,12 @@ function swatch(color, choose, label = color) {
   item.style.backgroundColor = color;
   return item;
 }
+function sameSwatch(color, selected) {
+  return color.toUpperCase() === selected?.toUpperCase();
+}
 function markSwatches(root, color) {
   for (const item of root.querySelectorAll("button[data-color]")) {
-    const selected = String(item.dataset.color === color);
+    const selected = String(sameSwatch(item.dataset.color, color));
     if (item.getAttribute("aria-pressed") !== selected) item.setAttribute("aria-pressed", selected);
   }
 }
@@ -881,7 +973,7 @@ function mountPicker({ panel, isProject, getKey, getPreferences, effectiveColor,
   const originalTitle = isProject ? "\u9879\u76EE\u4E3B\u9898\u8272" : "\u4F1A\u8BDD\u4E3B\u9898\u8272";
   const library = el("div");
   library.className = "prism-library";
-  const grid = presetGrid((color) => apply(color), getPreferences().presetColors);
+  const grid = presetGrid(toggleSwatch, getPreferences().presetColors);
   const history = el("div");
   history.className = "prism-shelf";
   const recent = el("div");
@@ -897,7 +989,7 @@ function mountPicker({ panel, isProject, getKey, getPreferences, effectiveColor,
   const actions = el("div");
   actions.className = "prism-color-sources";
   const inherit = button("\u7EE7\u627F\u9879\u76EE\u8272", () => apply(null, "project"));
-  const reset = button("\u6062\u590D\u9ED8\u8BA4\u8272", () => apply(null, isProject ? void 0 : "default"));
+  const reset = button("\u6062\u590D\u9ED8\u8BA4\u8272", resetColor);
   if (!isProject) actions.append(inherit);
   actions.append(reset);
   const backButton = button("", back);
@@ -908,6 +1000,14 @@ function mountPicker({ panel, isProject, getKey, getPreferences, effectiveColor,
   library.append(grid, history, actions);
   panel.append(library);
   let editor, previousHistory;
+  function resetColor() {
+    return apply(null, isProject ? void 0 : "default");
+  }
+  function toggleSwatch(color) {
+    // Only explicit selections are checked. An inherited color can still be picked.
+    const selected = getPreferences().colors[getKey()];
+    return sameSwatch(color, selected) ? resetColor() : apply(color);
+  }
   async function apply(value, source) {
     const key = getKey();
     if (isPendingThreadKey(key)) {
@@ -966,7 +1066,7 @@ function mountPicker({ panel, isProject, getKey, getPreferences, effectiveColor,
       previousHistory = signature;
       const focused = document.activeElement;
       const hadFocus = recent.contains(focused);
-      recent.replaceChildren(...prefs.recentColors.map((color) => swatch(color, apply)), add);
+      recent.replaceChildren(...prefs.recentColors.map((color) => swatch(color, toggleSwatch)), add);
       if (hadFocus) {
         const next = [...recent.children].find((b) => b.dataset.color === focused.dataset.color);
         (next || add).focus({ preventScroll: true });
@@ -1077,7 +1177,7 @@ function paletteInlineStart(row, bounds, rtl, rowZoom, dotSize) {
   return bounds.height >= dotSize && start >= textEnd ? start : null;
 }
 
-function createControls({ root, getState, save, signal }) {
+function createControls({ root, getState, save, signal, layout }) {
   const toolbar = el("div");
   toolbar.className = "prism-tools";
   const modeButton = button("", () => {
@@ -1088,7 +1188,11 @@ function createControls({ root, getState, save, signal }) {
   modeButton.setAttribute("aria-haspopup", "menu");
   modeButton.setAttribute("aria-expanded", "false");
   const modeName = el("span");
-  modeButton.append(modeName, icon("m5 8 5 5 5-5"));
+  const shortName = el("span");
+  shortName.className = "prism-short";
+  const compactIcon = icon("M3 4h14M3 10h10M3 16h6");
+  compactIcon.classList.add("prism-compact");
+  modeButton.append(modeName, shortName, compactIcon, icon("m5 8 5 5 5-5"));
   toolbar.append(modeButton);
   const paletteButton = button("", (e) => {
     e.stopPropagation();
@@ -1226,7 +1330,7 @@ function createControls({ root, getState, save, signal }) {
   }
   function openPicker() {
     const row = activeRow;
-    if (!row?.isConnected || !getState()) return;
+    if (!row?.isConnected || row.closest(blockedInput) || !getState()) return;
     const isProject = row.matches("[data-prism-native-project],[data-prism-group-project]");
     const getKey = () => {
       const state = getState();
@@ -1247,21 +1351,45 @@ function createControls({ root, getState, save, signal }) {
     });
     finishPanel(panel.querySelector("[aria-pressed=true]") || panel.querySelector(".prism-swatches button"));
   }
+  let headerRow = null;
+  function detachToolbar() {
+    if (anchor === modeButton) close();
+    toolbar.remove();
+    headerRow?.removeAttribute("data-prism-heading");
+    headerRow = null;
+  }
   function updateToolbar(section, mode) {
-    if (!section || section.getAttribute("data-app-action-sidebar-section-collapsed") === "true") {
-      toolbar.remove();
+    if (!section || collapsedSection(section)) {
+      detachToolbar();
     } else {
-      const toggle = section.querySelector("[data-app-action-sidebar-section-toggle],h2");
-      if (toggle && toggle.nextElementSibling !== toolbar) toggle.after(toolbar);
-      else if (!toggle && toolbar.parentElement !== section) section.prepend(toolbar);
+      const heading = section.querySelector("[data-sidebar-sticky-heading]") ?? section;
+      const toggle = heading.querySelector("[data-app-action-sidebar-section-toggle]");
+      const title = toggle?.closest("h2") ?? toggle ?? heading.querySelector("h2");
+      // Keep both buttons siblings, and leave native trailing actions outside our flex item.
+      const parent = title?.parentElement;
+      if (!title || !heading.contains(title) || parent.closest("button,[role=button]") ||
+          title.closest(nativeSection) !== section) {
+        detachToolbar();
+        return;
+      }
+      const row = parent !== section && (parent === heading || layout?.horizontal(parent.parentElement)) &&
+        !parent.querySelector('[role="list"],[data-app-action-sidebar-thread-row]') ? parent : null;
+      if (row !== headerRow) {
+        detachToolbar();
+        headerRow = row;
+        row?.setAttribute("data-prism-heading", "");
+      }
+      if (title.nextElementSibling !== toolbar) title.after(toolbar);
       const label = modes.find(([id]) => id === mode)?.[1] || modes[0][1];
       bind(modeName, label);
+      bind(shortName, mode === "project" ? "聚合" : "排序");
+      bind(modeButton, label, "title");
     }
     place();
   }
   function identify(event) {
     if (!(event.target instanceof Element) || panel.contains(event.target) || paletteButton.contains(event.target) || !panel.hidden) return;
-    const row = event.target.closest(paletteRows);
+    const row = event.target.closest(blockedInput) ? null : event.target.closest(paletteRows);
     if (activeRow !== row) {
       rowResize.disconnect();
       activeRow = row;
@@ -1312,19 +1440,22 @@ function createControls({ root, getState, save, signal }) {
     syncPalette(prefs) {
       picker?.sync(prefs);
     },
-    reset() {
+    dismissPicker() {
       close();
       rowResize.disconnect();
-      toolbar.remove();
       activeRow = null;
       paletteButton.hidden = true;
-      root.append(paletteButton);
+      if (paletteButton.parentNode !== root) root.append(paletteButton);
+    },
+    reset() {
+      this.dismissPicker();
+      detachToolbar();
     },
     dispose() {
       close();
       rowResize.disconnect();
       clearTimeout(messageTimer);
-      toolbar.remove();
+      detachToolbar();
       paletteButton.remove();
       panel.remove();
       notice.remove();
@@ -1426,7 +1557,7 @@ function createGroupView(refresh) {
     return header;
   }
   function render(section, view, state) {
-    if (!section || !view.rows.size || state.preferences.mode === "all" || section.getAttribute("data-app-action-sidebar-section-collapsed") === "true") {
+    if (!section || !view.rows.size || state.preferences.mode === "all" || collapsedSection(section)) {
       clear();
       return;
     }
@@ -1511,6 +1642,18 @@ var style_default = `.prism-tools,.prism-pop,.prism-dot,.prism-error,.prism-grou
   width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;
 }
 .prism-tools {display:inline-flex;align-items:center;flex:none;margin-inline:4px}
+[data-prism-heading] {display:flex;align-items:center;min-width:0;container:prism-heading / inline-size}
+[data-prism-heading] > :is(h2,[data-app-action-sidebar-section-toggle]) {min-width:0;flex:1 1 auto}
+.prism-tools button {white-space:nowrap}
+.prism-tools :is(.prism-short,.prism-compact) {display:none}
+@container prism-heading (width < 250px) {
+  .prism-tools button > span:first-child {display:none}
+  .prism-tools button > .prism-short {display:inline}
+}
+@container prism-heading (width < 172px) {
+  .prism-tools button > .prism-short,.prism-tools button > svg:last-child {display:none}
+  .prism-tools button > .prism-compact {display:block}
+}
 .prism-tools button,.prism-pop button,.prism-group button,.prism-dot {
   font:inherit;color:inherit;cursor:pointer;background:transparent;border:0;box-sizing:border-box;
 }
@@ -1614,7 +1757,7 @@ button.prism-dot {display:grid;place-items:center;width:${paletteDotSize}px;heig
 .prism-color-status:empty{display:none}
 `;
 
-function activate({ node, onCleanup }) {
+function activate({ node, onCleanup, layout }) {
   if (!node) throw new Error(t("Prism service is unavailable"));
   const controller = new AbortController();
   const portal = document.createElement("div");
@@ -1630,7 +1773,15 @@ function activate({ node, onCleanup }) {
   let visibleThreadKeys = [], visibleSignature, requestedSignature;
   const pending = /* @__PURE__ */ new Set();
   const origin = crypto.randomUUID();
-  const controls = createControls({ root: portal, signal: controller.signal, getState: () => state, save });
+  const controls = createControls({ root: portal, signal: controller.signal, getState: () => state, save, layout });
+  function syncLanguage() {
+    const tag = document.documentElement.lang;
+    const next = tag ? resolveLanguage("auto", [tag, confirmed?.language || "en"]) : confirmed?.language;
+    if (setLanguage(next)) controls.translate();
+  }
+  const languageObserver = new MutationObserver(syncLanguage);
+  languageObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  onCleanup(() => languageObserver.disconnect());
   const groups = createGroupView(() => appearance?.refreshNow());
   function paintState(immediate = false) {
     if (!confirmed || controller.signal.aborted) return;
@@ -1645,7 +1796,7 @@ function activate({ node, onCleanup }) {
       else applyColorEdit(preferences, operation);
     }
     state = { ...confirmed, preferences };
-    if (setLanguage(confirmed.language)) controls.translate();
+    syncLanguage();
     controls.syncPalette(preferences);
     if (immediate) appearance?.refreshNow();
     else appearance?.refresh();
@@ -1670,17 +1821,55 @@ function activate({ node, onCleanup }) {
     });
     return action;
   }
-  const observer = new MutationObserver(() => {
-    if (!sidebar?.isConnected) connect();
+  // Watch root changes even when the previous sidebar stays connected but hidden.
+  // Ignore ordinary transcript mutations and Prism's own row decorations.
+  let reconnectTimer;
+  function scheduleConnect() {
+    if (reconnectTimer != null || document.hidden) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!document.hidden) connect();
+    }, 0);
+  }
+  const candidates = sidebarRoot + "," + nativeSection;
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === "childList" && sidebar?.isConnected && sidebar.contains(record.target) &&
+          record.target.closest(threadRow)) continue;
+      if (record.type === "attributes" || (sidebar && !sidebar.isConnected) ||
+          (layout?.touchesShell ? layout.touchesShell(record, candidates) :
+            [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 &&
+              (node.matches(candidates) || node.querySelector(candidates))))) {
+        scheduleConnect();
+        break;
+      }
+    }
   });
+  const visibility = new MutationObserver(scheduleConnect);
+  const rootSizes = new ResizeObserver(scheduleConnect);
+  let watchedRoots = new Set();
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+    attributeFilter: ["data-sidebar-navigation-root", "data-plugin-contextual-navigation", "data-app-action-sidebar-section"] });
+  window.addEventListener("resize", scheduleConnect, { signal: controller.signal });
   function nextRead(delay = 6e4) {
     clearTimeout(timer);
     if (sidebar?.isConnected && !document.hidden) timer = setTimeout(refresh, delay);
   }
   function connect() {
-    const next = document.querySelector("[data-sidebar-navigation-root]");
-    if (sidebar === next && appearance) return;
-    observer.disconnect();
+    visibility.disconnect();
+    const roots = new Set(document.querySelectorAll(sidebarRoot));
+    for (const root of watchedRoots) if (!roots.has(root)) rootSizes.unobserve(root);
+    for (const candidate of roots) {
+      if (!watchedRoots.has(candidate)) rootSizes.observe(candidate);
+      for (let parent = candidate; parent; parent = parent.parentElement) {
+        visibility.observe(parent, { attributes: true,
+          attributeFilter: ["hidden", "aria-hidden", "inert", "class", "style", "data-state", "data-app-shell-sidebar-open"] });
+      }
+    }
+    watchedRoots = roots;
+    const next = mainSidebar(sidebar);
+    if (next?.closest(blockedInput)) controls.dismissPicker();
+    if (sidebar === next && (!next || appearance)) return;
     clearTimeout(timer);
     clearTimeout(groupTimer);
     groups.clear();
@@ -1693,14 +1882,9 @@ function activate({ node, onCleanup }) {
     visibleSignature = requestedSignature = undefined;
     pinChange = null;
     hasPendingPins = false;
-    if (!next) {
-      if (!document.hidden) observer.observe(document.body, { childList: true, subtree: true });
-      return;
-    }
-    for (let parent = next.parentElement; parent; parent = parent.parentElement) {
-      observer.observe(parent, { childList: true });
-    }
+    if (!next) return;
     mountPrismSidebar({
+      sidebar: next,
       mode: "all",
       palette: PALETTE,
       getClientBindings: () => state?.clientBindings,
@@ -1801,9 +1985,11 @@ function activate({ node, onCleanup }) {
   function resume() {
     if (document.hidden) {
       clearTimeout(timer);
-      if (!sidebar?.isConnected) observer.disconnect();
-    } else if (!sidebar?.isConnected) connect();
-    else void refresh();
+    } else {
+      const prior = sidebar;
+      connect();
+      if (prior === sidebar) void refresh();
+    }
   }
   document.addEventListener("visibilitychange", resume, { signal: controller.signal });
   const unsubscribe = node.on("changed", (event) => {
@@ -1815,6 +2001,9 @@ function activate({ node, onCleanup }) {
     clearTimeout(groupTimer);
     unsubscribe();
     observer.disconnect();
+    visibility.disconnect();
+    rootSizes.disconnect();
+    clearTimeout(reconnectTimer);
     groups.clear();
     appearance?.dispose();
     controls.dispose();

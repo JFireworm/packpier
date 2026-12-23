@@ -7,6 +7,8 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--verify-codex-listener"]) 
     exit(0)
 }
 var library: PluginLibrary?
+// Session only. Recovery must not overwrite the saved plugin switches or order.
+let safeMode = ProcessInfo.processInfo.environment["PACKPIER_SAFE_MODE"] == "1"
 let host = WindowHost()
 var hostStarted = false
 let outputLock = NSLock()
@@ -33,7 +35,7 @@ func mergedState() throws -> Object {
     var state = try library.state()
     thirdPartyNodes.decorate(&state)
     let report = host.status
-    let kind = state["enabled"] as? Bool == true ? report.kind : "disabled"
+    let kind = !safeMode && state["enabled"] as? Bool == true ? report.kind : "disabled"
     state["status"] = ["kind": kind, "message": report.message]
     let active = kind != "disabled"
     state["windowEffects"] = ["mounted": active ? report.mounted : [], "errors": active ? report.errors : [:],
@@ -44,7 +46,7 @@ func mergedState() throws -> Object {
 }
 
 func syncHost() {
-    guard let library, let plan = try? library.windowHostPlan() else { return }
+    guard !safeMode, let library, let plan = try? library.windowHostPlan() else { return }
     host.sync(enabled: plan.enabled, packages: plan.packages)
 }
 
@@ -80,8 +82,10 @@ func handle(_ message: Object) throws -> Object {
         let candidate = try PluginLibrary(root: root, bundled: (params["bundledPackagesDirectory"] as? String).map { URL(fileURLWithPath: $0) })
         _ = try candidate.state()
         library = candidate
-        if params["skipWindowHost"] as? Bool != true { startHost() }
-        try thirdPartyNodes.sync(library: candidate, reload: false)
+        if !safeMode {
+            if params["skipWindowHost"] as? Bool != true { startHost() }
+            try thirdPartyNodes.sync(library: candidate, reload: false)
+        }
         return try mergedState()
     }
     guard let library else { throw LibraryError("Initialize the library first") }
@@ -89,7 +93,7 @@ func handle(_ message: Object) throws -> Object {
     switch method {
     case "getWindowEffects":
         let report = host.status
-        let enabled = try library.state()["enabled"] as? Bool == true
+        let enabled = try !safeMode && library.state()["enabled"] as? Bool == true
         return ["packages": enabled ? report.mounted.map { ["id": $0] } : [], "enabled": enabled]
     case "getWindowPlan":
         return try library.windowEffects()
@@ -97,6 +101,7 @@ func handle(_ message: Object) throws -> Object {
         host.retry()
     case "getState", "reloadPackages": break
     case "authorizeNodePackage":
+        guard !safeMode else { throw LibraryError("安全模式下已暂停插件运行") }
         guard let id = params["packageID"] as? String, let token = params["authorizationID"] as? String else {
             throw LibraryError("Missing package approval")
         }
@@ -136,7 +141,7 @@ func handle(_ message: Object) throws -> Object {
     default: throw LibraryError("Unsupported operation")
     }
     syncHost()
-    try thirdPartyNodes.sync(library: library, reload: method == "reloadPackages")
+    if !safeMode { try thirdPartyNodes.sync(library: library, reload: method == "reloadPackages") }
     return try mergedState()
 }
 

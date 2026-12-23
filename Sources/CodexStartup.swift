@@ -2,16 +2,6 @@ import AppKit
 import Darwin
 
 /// Observes the app independently of whether any plugin has mounted in its window.
-enum CodexLaunch {
-    /// The same loopback-only DevTools contract Codex Tweaks uses. Packpier only ever
-    /// launches Codex with these local arguments; it never rewrites the Codex bundle.
-    static let arguments = [
-        "--remote-debugging-address=127.0.0.1",
-        "--remote-debugging-port=9335",
-        "--remote-allow-origins=http://127.0.0.1:9335",
-    ]
-}
-
 @MainActor final class CodexStartup {
     static let bundleID = CodexListener.bundleID
     private var monitor: Task<Void, Never>?

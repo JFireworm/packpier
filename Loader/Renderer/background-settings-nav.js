@@ -1,3 +1,5 @@
+import { touchesShell } from "./adaptive-layout.js";
+
 // The host renders the App settings group and its content as separate DOM surfaces.
 const navSelector = "nav [data-settings-nav-scroll-container]";
 const appearanceSelector = '[data-settings-panel-slug="appearance"]';
@@ -128,8 +130,7 @@ export function registerBackgroundNavigation(section, closeSheet, openSheet) {
     if ((nav && !nav.isConnected) || (content && !content.isConnected) ||
         records.some(record => record.type === "attributes" ||
           nav?.contains(record.target) || record.target === panel ||
-          Array.from(record.addedNodes).some(node => node.nodeType === 1 &&
-            (node.matches(markers) || node.querySelector(markers))))) refresh();
+          touchesShell(record, markers))) refresh();
   });
   observer.observe(document.body, {
     childList: true, subtree: true, attributes: true,

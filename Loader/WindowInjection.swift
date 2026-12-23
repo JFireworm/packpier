@@ -10,6 +10,7 @@ final class WindowInjection {
     let page: CDPPage
     let owner = UUID().uuidString
     private var bindingAdded = false
+    private var lastProbe: (version: String, generation: Int, time: TimeInterval)?
     private var applied: [String]?
     private var appliedRenderers: [String: Renderer] = [:]
     private var registered: [String: Renderer] = [:]
@@ -24,7 +25,7 @@ final class WindowInjection {
     }
 
     func apply(bundle: String, version: String, packages: [String], renderers: [String: Renderer] = [:],
-               log: (String) -> Void) async throws {
+               forceProbe: Bool = false, log: (String) -> Void) async throws {
         var stage = ""
         var started = ProcessInfo.processInfo.systemUptime
         func elapsed() -> String {
@@ -36,6 +37,13 @@ final class WindowInjection {
             started = ProcessInfo.processInfo.systemUptime
         }
         do {
+            try Task.checkCancellation()
+            // Continue discovering windows every tick. Avoid waking an unchanged
+            // renderer until a reload, explicit retry, plan change or heartbeat.
+            let generation = page.contextGeneration
+            if !forceProbe, let lastProbe, lastProbe.version == version, lastProbe.generation == generation,
+               started - lastProbe.time < 20, errors.isEmpty, applied == packages,
+               appliedRenderers == renderers, !page.isClosed { return }
             try begin("probe")
             let current = try await page.evaluate("""
                 ({ version: globalThis.__PACKPIER__?.version ?? null,
@@ -43,7 +51,8 @@ final class WindowInjection {
                 """, timeout: 6) as? JSONObject
             let installedVersion = current?["version"] as? String
             let owned = current?["owned"] as? Bool == true && installedVersion == version
-            if owned, applied == packages, appliedRenderers == renderers { return }
+            lastProbe = (version, generation, started)
+            if owned, !forceProbe, applied == packages, appliedRenderers == renderers { return }
             log("probe ok \(elapsed()) oldVersion=\(installedVersion ?? "none")")
             if !owned, current?["exists"] as? Bool == true {
                 try begin("closeOld")
@@ -80,11 +89,18 @@ final class WindowInjection {
                 log("bundle ok \(elapsed())")
             }
             var registrationErrors: [String: String] = [:]
-            for id in packages where renderers[id] != registered[id] {
+            // 1.3.4 can starve the page event loop before navigation mounts. Reject
+            // it before evaluation, including on rollback to an older override.
+            var allowed = renderers
+            if packages.contains("p-sign"), allowed["p-sign"]?.version == "1.3.4" {
+                allowed.removeValue(forKey: "p-sign")
+                registrationErrors["p-sign"] = "P-Sign 1.3.4 会导致窗口卡死，已阻止加载。请升级到 1.3.5 或更高版本。"
+            }
+            for id in packages where allowed[id] != registered[id] {
                 try begin("renderer")
                 do {
                     let reset = "globalThis.__PACKPIER__.setRenderer((\(jsonLiteral(["id": id]))).id, null)"
-                    let code = renderers[id]?.code ?? reset
+                    let code = allowed[id]?.code ?? reset
                     _ = try await page.evaluate("""
                         (() => {
                           if (!(\(ownsRuntime))) throw new Error('Packpier runtime replaced');
@@ -92,7 +108,7 @@ final class WindowInjection {
                           return 1;
                         })()
                         """)
-                    registered[id] = renderers[id]
+                    registered[id] = allowed[id]
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
@@ -128,6 +144,7 @@ final class WindowInjection {
     }
 
     func close() async throws {
+        lastProbe = nil
         _ = try await page.evaluate("""
             if (\(ownsRuntime)) { globalThis.__PACKPIER__.close(); delete globalThis.__PACKPIER__; }
             1

@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix="packpier-takeover-") as tmp:
     work = Path(tmp)
     helper = work / "window-takeover"
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-module-cache-path", work / "modules",
-                    *(root / "Loader" / f"{name}.swift" for name in ("NativeJSON", "CDPPage", "WindowInjection")),
+                    *(root / "Loader" / f"{name}.swift" for name in ("NativeJSON", "CDPPage", "WindowInjection", "WindowPolling")),
                     root / "Tests/WindowTakeover.swift", "-o", helper], check=True)
     fixture = work / "fixture.html"
     fixture.write_text("<!doctype html><html><body></body></html>")

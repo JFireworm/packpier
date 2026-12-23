@@ -1,4 +1,4 @@
-// Public Sparkle 2.9.6 selectors and error codes used by Packpier. The distribution omits headers.
+// Public Sparkle selectors and error codes used by Packpier.
 #import <Foundation/Foundation.h>
 NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSString *const SUSparkleErrorDomain;

@@ -236,15 +236,8 @@ final class PluginLibrary {
         return (true, packages)
     }
 
-    /// FNV-1a string fingerprint, matching the stable Node data directory names used by the
-    /// upstream Codex Tweaks loader so existing Prism preferences keep their location.
     static func fingerprint(_ value: String) -> String {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in value.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 0x100000001b3
-        }
-        return String(format: "%016llx", hash)
+        BuiltInPackages.fingerprint(value)
     }
 
     private func upgradeBuiltIns(from bundled: URL) throws {

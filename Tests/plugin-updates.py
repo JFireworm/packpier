@@ -45,9 +45,16 @@ def entry(plugin, path, version, host="0.1.33"):
 def make_feed(runtime, fixture):
     fixture.mkdir()
     feeds = {key: fixture / key for key in ("plugins.json", "wrong-digest.json")}
-    prism = newer_archive(runtime / "prism.zip", fixture / "prism-0.1.16.zip", "0.1.16")
-    background = newer_archive(runtime / "custom-background.zip", fixture / "custom-background-1.3.22.zip", "1.3.22")
-    entries = [entry("prism", prism, "0.1.16"), entry("custom-background", background, "1.3.22", "0.1.99")]
+    def candidate(plugin):
+        original = runtime / f"{plugin}.zip"
+        series, patch = package_version(original).rsplit(".", 1)
+        version = f"{series}.{int(patch) + 1}"
+        return newer_archive(original, fixture / f"{plugin}-{version}.zip", version)
+
+    prism = candidate("prism")
+    background = candidate("custom-background")
+    entries = [entry("prism", prism, package_version(prism)),
+               entry("custom-background", background, package_version(background), "0.1.99")]
     feeds["plugins.json"].write_text(json.dumps({"schema": 1, "plugins": entries}))
     wrong = dict(entries[0], sha256="f" * 64)
     feeds["wrong-digest.json"].write_text(json.dumps({"schema": 1, "plugins": [wrong]}))
@@ -132,12 +139,13 @@ def test(private):
     forged.write_text(json.dumps(fake))
     _, invalid_signature, invalid_hash, incompatible, installed, older, exported = library_session(
         contents, store, update("prism", prism, forged.name), update("prism", prism, "wrong-digest.json"),
-        update("custom-background", background), update("prism", prism), update("prism", prism), export("prism", "0.1.16"))
+        update("custom-background", background), update("prism", prism), update("prism", prism), export("prism", package_version(prism)))
     assert all("error" in reply for reply in (invalid_signature, invalid_hash, incompatible, older))
-    assert get_versions(installed) == {**versions, "prism": "0.1.16"}
+    assert "result" in installed, installed.get("error")
+    assert get_versions(installed) == {**versions, "prism": package_version(prism)}
     assert list(get_versions(installed)) == order
     assert installed["result"]["disabledPackageIDs"] == ["prism"]
-    assert (private / "prism-0.1.16.zip").read_bytes() == prism.read_bytes()
+    assert (private / prism.name).read_bytes() == prism.read_bytes()
     assert get_versions(exported) == get_versions(library_session(contents, store)[0])
     assert all(file.read_bytes() == original for file, original in originals.items())
 

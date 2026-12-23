@@ -28,8 +28,11 @@
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  filter: blur(var(--ct-cbgp-background-frost-blur, 0px));
   transition: filter 180ms ease, inset 180ms ease;
+}
+
+[data-packpier-cbgp-wallpaper][data-packpier-cbgp-image-blur]::before {
+  filter: blur(var(--ct-cbgp-background-frost-blur));
 }
 
 [data-packpier-cbgp-wallpaper]::after {
@@ -105,6 +108,7 @@
    会遮住壁纸。只清除壳层，保留菜单、卡片和输入框的原生表面令牌。 */
 :root[data-packpier-cbgp-theme] [data-app-shell-page-surface="true"],
 :root[data-packpier-cbgp-theme] [data-app-shell-surface-backing="true"],
+:root[data-packpier-cbgp-theme] [data-app-shell-frame][data-app-shell-feature-navigation],
 :root[data-packpier-cbgp-theme] [data-app-shell-frame][data-app-shell-workspace-tab-chrome],
 :root[data-packpier-cbgp-theme] .app-shell-left-panel:not([data-app-shell-left-panel-appearance="content-surface"]) {
   background-color: transparent !important;
@@ -113,6 +117,12 @@
 /* 新版壳层另外叠加深色渐变；仅改 background-color 仍会压暗壁纸。 */
 :root[data-packpier-cbgp-theme] [data-app-shell-page-surface="true"] {
   background-image: none !important;
+}
+
+/* 26.1218 paints the workspace and Summary on ::before. Keep the separate
+   ::after outline, corner clipping and interactive surfaces intact. */
+:root[data-packpier-cbgp-theme] [data-app-shell-surface-backing="true"]::before {
+  background-color: transparent !important;
 }
 
 /* surface 是弹窗、卡片、输入框和 sticky 内容共用的原生令牌，不能全局
@@ -157,9 +167,14 @@
   -webkit-backdrop-filter: blur(var(--ct-cbgp-frost-blur, 17px)) saturate(1.14);
 }
 
+/* A preview inside a tab can reuse the full-height panel classes.
+   Preserve its native fill and filter even when the tab is transparent. */
 :root[data-packpier-cbgp-theme] [data-app-shell-tab-panel-controller]
   :is([class~="electron:bg-surface"], [class~="bg-surface"][class~="h-full"],
-      [style*="background-color: var(--color-codex-terminal-background)"]) {
+      [style*="background-color: var(--color-codex-terminal-background)"]):where(:not(
+        :is(dialog, [role="dialog"], [role="alertdialog"], [popover], [data-radix-popper-content-wrapper]),
+        :is(dialog, [role="dialog"], [role="alertdialog"], [popover], [data-radix-popper-content-wrapper]) *
+      )) {
   background-color: transparent !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -223,7 +238,11 @@
 :root[data-packpier-cbgp-theme]
   [data-app-shell-main-content-top-fade]
   > [aria-hidden="true"],
-/* Codex 26.1117.41037 renders the thread header fade with this Tailwind utility. */
+/* 26.1209 puts the gradient directly on the marked decoration. Preserve
+   overlapping thread fades and the native footer, including in split view. */
+:root[data-packpier-cbgp-theme]
+  [data-app-shell-main-surface="default"] [data-app-shell-fade][aria-hidden="true"]:not([class*="overlappingThreadFade-"] *),
+/* 26.1117 uses the Tailwind utility with an explicit fallback. */
 :root[data-packpier-cbgp-theme]
   [data-app-shell-main-surface="default"]
   [aria-hidden="true"][class~="pointer-events-none"][class*="bg-[image:var(--app-shell-content-fade,"]:not([class*="overlappingThreadFade-"] *),
@@ -238,6 +257,16 @@
   background-image: none !important;
 }
 
+/* When text scrolls behind the title, use the native fade as an alpha mask
+   on the decoration alone. Preserve its native height, radius and opacity. */
+:root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
+  [class*="overlappingThreadFade-"] [data-app-shell-fade][aria-hidden="true"].pointer-events-none {
+  background-image: none !important;
+  background-color: color-mix(in srgb, var(--color-surface, Canvas) 38%, transparent) !important;
+  backdrop-filter: blur(5px);
+  mask-image: var(--app-shell-content-fade, linear-gradient(to bottom, black 38%, transparent));
+}
+
 /* dot 头像的原生白色渐隐遮罩在壁纸上形成光晕，只清除头像背后的装饰层。 */
 :root[data-packpier-cbgp-theme]
   [class~="group/orbit-profile"] [class~="before:mask-content-safe-area"]::before {
@@ -250,10 +279,10 @@
   --ct-cbgp-footer-surface: color-mix(in srgb, var(--color-surface, Canvas) 91%, var(--color-text, CanvasText));
 }
 
-/* Different Codex layouts paint the protection on the wrapper or on
-   decoration children. Never mask the timeline or the actual controls. */
+/* The footer position moved from .absolute into a CSS module in 26.1218.
+   Match the direct footer wrapper and leave its native anchor geometry alone. */
 :root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
-  [data-app-action-timeline-scroll] > .absolute.pointer-events-none:has(> [data-thread-scroll-footer="true"])::after,
+  [data-app-action-timeline-scroll] > .pointer-events-none:has(> [data-thread-scroll-footer="true"])::after,
 :root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
   [data-thread-scroll-footer="true"] > [aria-hidden="true"].pointer-events-none.bg-surface,
 :root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
@@ -262,7 +291,7 @@
 }
 
 :root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
-  [data-app-action-timeline-scroll] > .absolute.pointer-events-none:has(> [data-thread-scroll-footer="true"])::before,
+  [data-app-action-timeline-scroll] > .pointer-events-none:has(> [data-thread-scroll-footer="true"])::before,
 :root[data-packpier-cbgp-theme] [data-app-shell-main-surface="default"]
   [data-app-action-timeline-scroll] [aria-hidden="true"].pointer-events-none.from-surface {
   background-image: linear-gradient(to top, var(--ct-cbgp-footer-surface), transparent) !important;
@@ -322,6 +351,13 @@
   --composer-layout-surface-background: var(--ct-cbgp-composer-frost-surface) !important;
   --composer-layout-surface-backdrop-filter:
     blur(var(--ct-cbgp-frost-blur, 17px)) saturate(1.14) !important;
+}
+
+/* 26.1209 mixes a second fill on backdrop-eligible thread composers.
+   Tint only the painted composer, never the full-width footer or inline editors. */
+:root[data-packpier-cbgp-theme][data-packpier-cbgp-frost]
+  [data-thread-composer-backdrop] :is([data-composer-surface-variant="default"], [data-composer-surface-variant="opaque"]) {
+  --composer-layout-surface-fill: var(--ct-cbgp-composer-frost-surface) !important;
 }
 
 /* 在实际材质层直接声明，避免宿主的局部主题或样式覆盖变量后的绘制结果。

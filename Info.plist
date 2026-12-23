@@ -10,14 +10,15 @@
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string><string>ja</string><string>ko</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.35</string>
-<key>CFBundleVersion</key><string>46</string>
+<key>CFBundleShortVersionString</key><string>0.1.36</string>
+<key>CFBundleVersion</key><string>47</string>
 <key>SUFeedURL</key><string>https://github.com/JFireworm/packpier/releases/download/app-updates-v2/appcast.xml</string>
 <key>SUPublicEDKey</key><string>h/0q+XxD6/5swOcN2Yx2427zqVUifuLFKYCJxx64+hI=</string>
 <key>PackpierPluginFeedURL</key><string>https://github.com/JFireworm/packpier/releases/download/plugin-feed/plugins.json</string>
 <key>PackpierPluginPublicKey</key><string>h/0q+XxD6/5swOcN2Yx2427zqVUifuLFKYCJxx64+hI=</string>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>SURequireSignedFeed</key><true/>
+<key>SUAllowsPackageUpdates</key><false/>
 <key>SUEnableAutomaticChecks</key><true/>
 <key>SUAllowsAutomaticUpdates</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

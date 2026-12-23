@@ -33,6 +33,7 @@ assert info["PackpierPluginFeedURL"] == repo + "/releases/download/plugin-feed/p
 assert len(base64.b64decode(info["SUPublicEDKey"], validate=True)) == 32
 assert info["PackpierPluginPublicKey"] == info["SUPublicEDKey"]
 assert info["SURequireSignedFeed"] and info["SUVerifyUpdateBeforeExtraction"]
+assert info["SUAllowsPackageUpdates"] is False  # Packpier distributes application ZIPs only.
 # UI commands gated on individual package capabilities are never advertised by this runtime.
 loader = (root / "Loader/main.swift").read_text()
 cases = set(re.findall(r'"(\w+)"', "\n".join(re.findall(r'^    case (.*?):', loader, re.M))))
